@@ -1,0 +1,595 @@
+import { useEffect, useRef, useState } from "react";
+import type { ChangeEvent } from "react";
+import {
+  loadMeetingAudio,
+  saveMeetingAudio,
+} from "../utils/audioStorage";
+import MeetingMinutes from "./MeetingMinutes";
+import type { Meeting } from "../types/meeting";
+
+type MeetingAudioProps = {
+  meeting: Meeting;
+};
+
+function MeetingAudio({ meeting }: MeetingAudioProps) {
+  const meetingId = meeting.id;
+  const [audioFile, setAudioFile] = useState<File | null>(null);
+  const [audioUrl, setAudioUrl] = useState("");
+  const [isRecording, setIsRecording] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
+  const [error, setError] = useState("");
+
+  const [isLoadingAudio, setIsLoadingAudio] = useState(true);
+  const [saveStatus, setSaveStatus] = useState("");
+
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState("");
+
+  const [transcript, setTranscript] = useState<string>(() => {
+    try {
+      return (
+        localStorage.getItem(`meeting-transcript-${meetingId}`) || ""
+      );
+    } catch {
+      return "";
+    }
+  });
+
+  const [transcriptStatus, setTranscriptStatus] = useState("");
+  const [isTranscribing, setIsTranscribing] = useState(false);
+
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const audioUrlRef = useRef("");
+  const mountedRef = useRef(false);
+  const saveVersionRef = useRef(0);
+
+  const isBusy =
+    isStarting ||
+    isLoadingAudio ||
+    isUploading ||
+    isTranscribing ||
+    isRecording;
+
+  // Clean up the microphone and temporary playback URL.
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+
+      const recorder = recorderRef.current;
+
+      if (recorder) {
+        recorder.ondataavailable = null;
+        recorder.onstop = null;
+        recorder.onerror = null;
+
+        if (recorder.state !== "inactive") {
+          recorder.stop();
+        }
+      }
+
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      URL.revokeObjectURL(audioUrlRef.current);
+    };
+  }, []);
+
+  // Restore this meeting's saved audio.
+  useEffect(() => {
+    let active = true;
+
+    async function restoreAudio() {
+      try {
+        const file = await loadMeetingAudio(meetingId);
+
+        if (!active || !file) return;
+
+        const url = URL.createObjectURL(file);
+
+        URL.revokeObjectURL(audioUrlRef.current);
+        audioUrlRef.current = url;
+
+        setAudioFile(file);
+        setAudioUrl(url);
+        setSaveStatus("Saved audio restored.");
+      } catch {
+        if (active) {
+          setError(
+            "Could not load saved audio. You can still record or select a file.",
+          );
+        }
+      } finally {
+        if (active) {
+          setIsLoadingAudio(false);
+        }
+      }
+    }
+
+    void restoreAudio();
+
+    return () => {
+      active = false;
+    };
+  }, [meetingId]);
+
+  function stopMicrophone() {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+  }
+
+  function selectAudio(file: File) {
+    URL.revokeObjectURL(audioUrlRef.current);
+
+    const url = URL.createObjectURL(file);
+
+    audioUrlRef.current = url;
+    setAudioFile(file);
+    setAudioUrl(url);
+    setError("");
+    setTranscript("");
+    setTranscriptStatus("");
+    setUploadStatus("");
+    setSaveStatus("Saving audio...");
+
+    try {
+      localStorage.removeItem(`meeting-transcript-${meetingId}`);
+    } catch {
+      setError(
+        "Could not clear the previous saved transcript. Browser storage is unavailable.",
+      );
+    }
+
+    const version = ++saveVersionRef.current;
+
+    void saveMeetingAudio(meetingId, file)
+      .then(() => {
+        if (
+          mountedRef.current &&
+          version === saveVersionRef.current
+        ) {
+          setSaveStatus("Audio saved in this browser.");
+        }
+      })
+      .catch(() => {
+        if (
+          mountedRef.current &&
+          version === saveVersionRef.current
+        ) {
+          setSaveStatus("");
+          setError(
+            "Audio could not be saved. Download it before leaving this screen.",
+          );
+        }
+      });
+  }
+
+  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+
+    if (!file) return;
+
+    if (!file.type.startsWith("audio/")) {
+      setError("Please select an audio file.");
+      return;
+    }
+
+    selectAudio(file);
+  }
+
+  async function startRecording() {
+    if (isBusy) return;
+
+    setError("");
+
+    if (
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      setError("Audio recording is unavailable in this browser.");
+      return;
+    }
+
+    setIsStarting(true);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+      });
+
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
+      streamRef.current = stream;
+
+      const recorder = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      let failed = false;
+
+      recorderRef.current = recorder;
+
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          chunks.push(event.data);
+        }
+      };
+
+      recorder.onerror = () => {
+        failed = true;
+        stopMicrophone();
+
+        if (mountedRef.current) {
+          setIsRecording(false);
+          setError("Recording failed. Please try again.");
+        }
+      };
+
+      recorder.onstop = () => {
+        stopMicrophone();
+        recorderRef.current = null;
+
+        if (!mountedRef.current || failed) return;
+
+        setIsRecording(false);
+
+        const mimeType =
+          recorder.mimeType || chunks[0]?.type || "audio/webm";
+
+        const blob = new Blob(chunks, { type: mimeType });
+
+        if (blob.size === 0) {
+          setError("No audio was captured. Please try again.");
+          return;
+        }
+
+        const extension = mimeType.includes("mp4")
+          ? "m4a"
+          : mimeType.includes("ogg")
+            ? "ogg"
+            : "webm";
+
+        const file = new File(
+          [blob],
+          `meeting-${Date.now()}.${extension}`,
+          { type: mimeType },
+        );
+
+        selectAudio(file);
+      };
+
+      recorder.start(1000);
+      setIsRecording(true);
+    } catch {
+      stopMicrophone();
+      recorderRef.current = null;
+
+      if (mountedRef.current) {
+        setError(
+          "Could not start recording. Check microphone permissions and try again.",
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setIsStarting(false);
+      }
+    }
+  }
+
+  function stopRecording() {
+    const recorder = recorderRef.current;
+
+    if (recorder && recorder.state !== "inactive") {
+      recorder.stop();
+    }
+  }
+
+  async function uploadAudio() {
+    if (!audioFile || isBusy) return;
+
+    if (audioFile.size > 25 * 1024 * 1024) {
+      setError("Audio must be 25 MB or smaller to upload.");
+      return;
+    }
+
+    setIsUploading(true);
+    setUploadStatus("");
+    setError("");
+
+    const formData = new FormData();
+    formData.append("audio", audioFile);
+
+    try {
+      const response = await fetch(
+        "http://localhost:5001/api/audio/upload",
+        {
+          method: "POST",
+          body: formData,
+        },
+      );
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.message || "Audio upload failed.");
+      }
+
+      if (mountedRef.current) {
+        setUploadStatus("Audio uploaded to the server successfully.");
+      }
+    } catch (error) {
+      if (mountedRef.current) {
+        setError(
+          error instanceof Error
+            ? error.message
+            : "Could not upload audio. Please try again.",
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setIsUploading(false);
+      }
+    }
+  }
+
+  async function transcribeAudio() {
+    if (!audioFile || isBusy) return;
+
+    if (audioFile.size > 25 * 1024 * 1024) {
+      setError("Audio must be 25 MB or smaller to transcribe.");
+      return;
+    }
+
+    setIsTranscribing(true);
+    setError("");
+
+    const formData = new FormData();
+    formData.append("audio", audioFile);
+
+    try {
+      const response = await fetch(
+        "http://localhost:5001/api/audio/transcribe",
+        {
+          method: "POST",
+          body: formData,
+        },
+      );
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.message || "Transcription failed.");
+      }
+
+      if (typeof result.transcript !== "string") {
+        throw new Error("The server returned an invalid transcript.");
+      }
+
+      if (mountedRef.current) {
+        setTranscript(result.transcript.trim());
+        setTranscriptStatus("Transcript ready. Review and save it.");
+      }
+    } catch (error) {
+      if (mountedRef.current) {
+        setError(
+          error instanceof Error
+            ? error.message
+            : "Could not transcribe the audio.",
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setIsTranscribing(false);
+      }
+    }
+  }
+
+  // This function is outside the effects and other functions.
+  function saveTranscript() {
+    try {
+      localStorage.setItem(
+        `meeting-transcript-${meetingId}`,
+        transcript,
+      );
+
+      setTranscriptStatus("Transcript saved in this browser.");
+    } catch {
+      setTranscriptStatus("");
+      setError(
+        "Could not save the transcript. Copy the text before leaving.",
+      );
+    }
+  }
+
+  const buttonClasses =
+    "rounded-lg px-5 py-3 font-medium text-white " +
+    "disabled:cursor-not-allowed disabled:opacity-50";
+
+  return (
+    <section className="mt-6 rounded-2xl bg-white p-6 shadow-sm">
+      <h2 className="text-xl font-semibold text-slate-900">
+        Meeting audio
+      </h2>
+
+      <p className="mt-3 text-slate-600">
+        Record using your microphone or select an existing recording.
+        Inform participants before recording.
+      </p>
+
+      <div className="mt-6">
+        {isRecording ? (
+          <button
+            type="button"
+            onClick={stopRecording}
+            className={`${buttonClasses} bg-red-600 hover:bg-red-700`}
+          >
+            Stop recording
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={startRecording}
+            disabled={isBusy}
+            className={`${buttonClasses} bg-indigo-600 hover:bg-indigo-700 cursor-pointer`}
+          >
+            {isStarting ? "Opening microphone..." : "Start recording"}
+          </button>
+        )}
+
+        <p role="status" className="mt-3 text-sm text-slate-600">
+          {isRecording
+            ? "Recording in progress. Keep this screen open."
+            : "Recording is stopped."}
+        </p>
+      </div>
+
+      <div className="mt-8">
+        <label
+          htmlFor="meeting-audio"
+          className="block font-medium text-slate-700"
+        >
+          Or select an audio recording
+        </label>
+
+        <input
+          id="meeting-audio"
+          type="file"
+          accept="audio/*"
+          onChange={handleFileChange}
+          disabled={isBusy}
+          className="mt-3 block w-full text-sm text-slate-600
+                     file:mr-4 file:rounded-lg file:border-0
+                     file:bg-indigo-50 file:px-4 file:py-3
+                     file:font-semibold file:text-indigo-700
+                     hover:file:bg-indigo-100 disabled:opacity-50"
+        />
+      </div>
+
+      <p role="status" className="mt-4 text-sm text-slate-600">
+        {isLoadingAudio ? "Loading saved audio..." : saveStatus}
+      </p>
+
+      {error && (
+        <p role="alert" className="mt-4 text-sm text-red-600">
+          {error}
+        </p>
+      )}
+
+      {audioFile && audioUrl && (
+        <div className="mt-6 rounded-xl bg-slate-50 p-4">
+          <h3 className="font-semibold text-slate-900">
+            Current audio
+          </h3>
+
+          <p className="mt-2 break-all text-sm text-slate-600">
+            {audioFile.name}
+          </p>
+
+          <p className="mt-1 text-sm text-slate-500">
+            Size: {(audioFile.size / (1024 * 1024)).toFixed(2)} MB
+          </p>
+
+          <audio
+            key={audioUrl}
+            controls
+            src={audioUrl}
+            aria-label="Meeting recording playback"
+            className="mt-4 w-full"
+          />
+
+          <a
+            href={audioUrl}
+            download={audioFile.name}
+            className="mt-4 inline-block font-medium text-indigo-600 hover:underline"
+          >
+            Download audio
+          </a>
+
+          <div className="mt-5">
+            <button
+              type="button"
+              onClick={transcribeAudio}
+              disabled={isBusy}
+              className={`${buttonClasses} bg-emerald-700 hover:bg-emerald-800 cursor-pointer`}
+            >
+              {isTranscribing ? "Transcribing..." : "Transcribe audio"}
+            </button>
+
+            <p role="status" className="mt-3 text-sm text-slate-600">
+              {isTranscribing
+                ? "Generating your transcript. Keep this screen open."
+                : ""}
+            </p>
+          </div>
+
+          <div className="mt-5">
+            <button
+              type="button"
+              onClick={uploadAudio}
+              disabled={isBusy}
+              className={`${buttonClasses} bg-indigo-600 hover:bg-indigo-700 cursor-pointer`}
+            >
+              {isUploading ? "Uploading..." : "Upload to server"}
+            </button>
+
+            <p role="status" className="mt-3 text-sm text-slate-600">
+              {uploadStatus}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {(transcript !== "" || transcriptStatus !== "") && (
+        <div className="mt-8 border-t border-slate-200 pt-6">
+          <label
+            htmlFor="meeting-transcript"
+            className="block text-xl font-semibold text-slate-900"
+          >
+            Meeting transcript
+          </label>
+
+          <p className="mt-2 text-sm text-slate-600">
+            Review the text, correct any errors, then save your changes.
+          </p>
+
+          <textarea
+            id="meeting-transcript"
+            value={transcript}
+            onChange={(event) => {
+              setTranscript(event.target.value);
+              setTranscriptStatus("You have unsaved changes.");
+            }}
+            disabled={isBusy}
+            rows={10}
+            className="mt-4 w-full rounded-lg border border-slate-300 p-4 leading-relaxed text-slate-700 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+          />
+
+          <button
+            type="button"
+            onClick={saveTranscript}
+            disabled={isBusy}
+            className={`${buttonClasses} mt-4 bg-indigo-600 hover:bg-indigo-700 cursor-pointer`}
+          >
+            Save transcript
+          </button>
+
+          <p role="status" className="mt-3 text-sm text-slate-600">
+            {transcriptStatus}
+          </p>
+        </div>
+      )}
+
+      
+         <MeetingMinutes
+        key={meetingId}
+        meeting={meeting}
+        transcript={transcript}
+        disabled={isBusy}
+/>
+    </section>
+  );
+}
+
+export default MeetingAudio;
