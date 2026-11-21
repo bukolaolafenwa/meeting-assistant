@@ -1,6 +1,8 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Meeting } from "../types/meeting";
 import MinutesReader from "./MinutesReader";
+import MeetingRecap from "./MeetingRecap";
+
 
 type MeetingMinutesProps = {
   meeting: Meeting;
@@ -15,69 +17,114 @@ function MeetingMinutes({
 }: MeetingMinutesProps) {
   const meetingId = meeting.id;
 
-  const [minutes, setMinutes] = useState(() => {
-    try {
-      return (
-        localStorage.getItem(`meeting-minutes-${meetingId}`) || ""
-      );
-    } catch {
-      return "";
-    }
-  });
-
-
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [status, setStatus] = useState("");
-  const [error, setError] = useState("");
-
-  const [reviewedVersion, setReviewedVersion] = useState(() => {
-  try {
-    return (
-      localStorage.getItem(`meeting-minutes-reviewed-${meetingId}`) ||
-      ""
-    );
-  } catch {
-    return "";
-  }
-});
-
+ const [minutes, setMinutes] = useState("");
+const [sourceTranscript, setSourceTranscript] = useState("");
+const [reviewedVersion, setReviewedVersion] = useState("");
 const [outputLanguage, setOutputLanguage] = useState("English");
+const [minutesLanguage, setMinutesLanguage] = useState("English");
 
-const [minutesLanguage, setMinutesLanguage] = useState(() => {
-  try {
-    return (
-      localStorage.getItem(`meeting-minutes-language-${meetingId}`) ||
-      "English"
-    );
-  } catch {
-    return "English";
-  }
-});
+const [isGenerating, setIsGenerating] = useState(false);
+const [isLoadingMinutes, setIsLoadingMinutes] = useState(true);
+const [isSavingMinutes, setIsSavingMinutes] = useState(false);
 
-  // Track the transcript used for the current draft.
-  const [sourceTranscript, setSourceTranscript] = useState(() => {
+const [status, setStatus] = useState("");
+const [error, setError] = useState("");
+const [loadError, setLoadError] = useState("");
+
+const requestRef = useRef(false);
+
+const isBusy =
+  disabled ||
+  isGenerating ||
+  isLoadingMinutes ||
+  isSavingMinutes ||
+  loadError !== "";
+
+useEffect(() => {
+  const controller = new AbortController();
+
+  async function restoreMinutes() {
     try {
-      return (
-        localStorage.getItem(`meeting-minutes-source-${meetingId}`) ||
-        ""
+      const response = await fetch(
+        `http://localhost:5001/api/meetings/${meetingId}/minutes`,
+        {
+          credentials: "include",
+          cache: "no-store",
+          signal: controller.signal,
+        },
       );
-    } catch {
-      return "";
-    }
-  });
 
-  const requestRef = useRef(false);
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          result.message || "Could not load saved minutes.",
+        );
+      }
+
+      const languages = [
+        "English",
+        "French",
+        "Spanish",
+        "Portuguese",
+        "German",
+      ];
+
+      if (
+        typeof result.minutes !== "string" ||
+        typeof result.sourceTranscript !== "string" ||
+        typeof result.minutesLanguage !== "string" ||
+        !languages.includes(result.minutesLanguage) ||
+        typeof result.reviewedVersion !== "string"
+      ) {
+        throw new Error("The server returned invalid minutes data.");
+      }
+
+      if (controller.signal.aborted) return;
+
+      setMinutes(result.minutes);
+      setSourceTranscript(result.sourceTranscript);
+      setMinutesLanguage(result.minutesLanguage);
+      setOutputLanguage(result.minutesLanguage);
+      setReviewedVersion(result.reviewedVersion);
+      setLoadError("");
+      setStatus(result.minutes ? "Saved minutes restored." : "");
+    } catch (error) {
+      if (controller.signal.aborted) return;
+
+      setLoadError(
+        error instanceof Error
+          ? error.message
+          : "Could not load saved minutes.",
+      );
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsLoadingMinutes(false);
+      }
+    }
+  }
+
+  void restoreMinutes();
+
+  return () => controller.abort();
+}, [meetingId]);
+
 
   const sourceChanged =
     minutes !== "" && sourceTranscript !== transcript;
 
   const isReviewed =
   minutes.trim() !== "" &&
-  reviewedVersion === JSON.stringify({ minutes, sourceTranscript }) &&
+  reviewedVersion ===
+    JSON.stringify({
+      minutes,
+      sourceTranscript,
+      minutesLanguage,
+    }) &&
   !sourceChanged;
 
   async function generateMinutes() {
-    if (disabled || requestRef.current || !transcript.trim()) return;
+    if (isBusy || requestRef.current || !transcript.trim()) return;
 
     if (
       minutes &&
@@ -131,6 +178,7 @@ const [minutesLanguage, setMinutesLanguage] = useState(() => {
       }
 
       setMinutes(result.minutes);
+      setReviewedVersion("");
       setMinutesLanguage(language);
       setSourceTranscript(source);
       setStatus("Draft ready. Review, edit, and save it.");
@@ -146,32 +194,71 @@ const [minutesLanguage, setMinutesLanguage] = useState(() => {
     }
   }
 
-function saveMinutes() {
+async function persistMinutes(markReviewed: boolean) {
+  if (isBusy || requestRef.current) return;
+
+  if (markReviewed && (!minutes.trim() || sourceChanged)) return;
+
+  requestRef.current = true;
+  setIsSavingMinutes(true);
+  setError("");
+  setStatus("");
+
   try {
-    localStorage.setItem(
-      `meeting-minutes-${meetingId}`,
-      minutes,
+    const response = await fetch(
+      `http://localhost:5001/api/meetings/${meetingId}/minutes`,
+      {
+        method: "PUT",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          minutes,
+          sourceTranscript,
+          minutesLanguage,
+          markReviewed,
+        }),
+      },
     );
 
-    localStorage.setItem(
-      `meeting-minutes-source-${meetingId}`,
-      sourceTranscript,
-    );
+    const result = await response.json();
 
-    // Save the language here:
-    localStorage.setItem(
-      `meeting-minutes-language-${meetingId}`,
-      minutesLanguage,
-    );
+    if (!response.ok) {
+      throw new Error(
+        result.message || "Could not save the minutes.",
+      );
+    }
 
-    setStatus("Draft minutes saved in this browser.");
-    setError("");
-  } catch {
-    setStatus("");
+    if (typeof result.reviewedVersion !== "string") {
+      throw new Error("The server returned an invalid review status.");
+    }
+
+    setReviewedVersion(result.reviewedVersion);
+    setStatus(
+      markReviewed
+        ? "Minutes saved and marked as reviewed."
+        : "Draft minutes saved to your account.",
+    );
+  } catch (error) {
     setError(
-      "Could not save the minutes. Copy the text before leaving.",
+      error instanceof Error
+        ? error.message
+        : "Could not save the minutes. Copy the text before leaving.",
     );
+    setStatus("Changes have not been saved.");
+  } finally {
+    requestRef.current = false;
+    setIsSavingMinutes(false);
   }
+}
+
+function saveMinutes() {
+  void persistMinutes(false);
+}
+
+function markAsReviewed() {
+  void persistMinutes(true);
 }
 
 function downloadMinutes() {
@@ -211,46 +298,6 @@ function downloadMinutes() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-
-function markAsReviewed() {
-  if (!minutes.trim() || sourceChanged) return;
-
-  const version = JSON.stringify({
-    minutes,
-    sourceTranscript,
-  });
-
-  try {
-    localStorage.setItem(
-      `meeting-minutes-${meetingId}`,
-      minutes,
-    );
-
-    localStorage.setItem(
-      `meeting-minutes-source-${meetingId}`,
-      sourceTranscript,
-    );
-
-    // Save the language here too:
-    localStorage.setItem(
-      `meeting-minutes-language-${meetingId}`,
-      minutesLanguage,
-    );
-
-    localStorage.setItem(
-      `meeting-minutes-reviewed-${meetingId}`,
-      version,
-    );
-
-    setReviewedVersion(version);
-    setStatus("Minutes saved and marked as reviewed.");
-    setError("");
-  } catch {
-    setStatus("");
-    setError("Could not save the review status. Please try again.");
-  }
-}
-
   return (
     <section className="mt-8 border-t border-slate-200 pt-6">
       <h2 className="text-xl font-semibold text-slate-900">
@@ -286,7 +333,7 @@ function markAsReviewed() {
     id="minutes-language"
     value={outputLanguage}
     onChange={(event) => setOutputLanguage(event.target.value)}
-    disabled={disabled || isGenerating}
+    disabled={isBusy}
     className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-4 py-3 focus:border-indigo-600 focus:outline-none sm:max-w-xs"
   >
     <option value="English">English</option>
@@ -305,7 +352,7 @@ function markAsReviewed() {
       <button
         type="button"
         onClick={generateMinutes}
-        disabled={disabled || isGenerating || !transcript.trim()}
+        disabled={isBusy || !transcript.trim()}
         className="mt-4 rounded-lg bg-emerald-700 px-5 py-3 font-medium text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
       >
         {isGenerating ? "Generating..." : "Generate draft minutes"}
@@ -359,7 +406,7 @@ function markAsReviewed() {
           <button
             type="button"
             onClick={downloadMinutes}
-            disabled={disabled || isGenerating || !minutes.trim()}
+            disabled={isBusy || !minutes.trim()}
             className="mt-4 rounded-lg border border-indigo-600 px-5 py-3 font-medium text-indigo-600 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50 sm:ml-3 cursor-pointer"
         >
   Download minutes (.txt)
@@ -382,17 +429,46 @@ function markAsReviewed() {
         </div>
       )}
 
-      <p role="status" className="mt-3 text-sm text-slate-600">
-        {isGenerating
-          ? "Preparing draft minutes. Keep this screen open."
-          : status}
-      </p>
+     <p role="status" className="mt-3 text-sm text-slate-600">
+  {isLoadingMinutes
+    ? "Loading saved minutes..."
+    : isSavingMinutes
+      ? "Saving minutes..."
+      : isGenerating
+        ? "Preparing draft minutes. Keep this screen open."
+        : status}
+</p>
+
+{loadError && (
+  <div className="mt-3">
+    <p role="alert" className="text-sm text-red-600">
+      {loadError}
+    </p>
+
+    <button
+      type="button"
+      onClick={() => window.location.reload()}
+      className="mt-2 cursor-pointer font-medium text-indigo-600 hover:underline"
+    >
+      Reload and try again
+    </button>
+  </div>
+)}
 
       {error && (
         <p role="alert" className="mt-3 text-sm text-red-600">
           {error}
         </p>
       )}
+
+
+      <MeetingRecap
+  key={meetingId}
+  meetingId={meetingId}
+  minutes={minutes}
+  minutesLanguage={minutesLanguage}
+  disabled={isBusy}
+/>
     </section>
   );
 }

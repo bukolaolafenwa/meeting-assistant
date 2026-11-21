@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import MinutesReader from "./MinutesReader";
 
 type MeetingRecapProps = {
@@ -14,42 +14,27 @@ type SavedRecap = {
   language: string;
 };
 
-function loadRecap(meetingId: string): SavedRecap {
-  const empty = {
-    text: "",
-    sourceMinutes: "",
-    language: "English",
-  };
+const languages = [
+  "English",
+  "French",
+  "Spanish",
+  "Portuguese",
+  "German",
+];
 
-  try {
-    const stored = localStorage.getItem(`meeting-recap-${meetingId}`);
-
-    if (!stored) return empty;
-
-    const parsed: unknown = JSON.parse(stored);
-
-    if (typeof parsed !== "object" || parsed === null) {
-      return empty;
-    }
-
-    const value = parsed as Record<string, unknown>;
-
-    if (
-      typeof value.text !== "string" ||
-      typeof value.sourceMinutes !== "string" ||
-      typeof value.language !== "string"
-    ) {
-      return empty;
-    }
-
-    return {
-      text: value.text,
-      sourceMinutes: value.sourceMinutes,
-      language: value.language,
-    };
-  } catch {
-    return empty;
+function isSavedRecap(value: unknown): value is SavedRecap {
+  if (typeof value !== "object" || value === null) {
+    return false;
   }
+
+  const recap = value as Record<string, unknown>;
+
+  return (
+    typeof recap.text === "string" &&
+    typeof recap.sourceMinutes === "string" &&
+    typeof recap.language === "string" &&
+    languages.includes(recap.language)
+  );
 }
 
 function MeetingRecap({
@@ -58,23 +43,88 @@ function MeetingRecap({
   minutesLanguage,
   disabled,
 }: MeetingRecapProps) {
-  const [draft, setDraft] = useState<SavedRecap>(() =>
-    loadRecap(meetingId),
-  );
+  const [draft, setDraft] = useState<SavedRecap>({
+    text: "",
+    sourceMinutes: "",
+    language: "English",
+  });
 
+  const [isLoading, setIsLoading] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
 
   const requestRef = useRef(false);
+
+  const isBusy =
+    disabled ||
+    isLoading ||
+    isGenerating ||
+    isSaving ||
+    loadError !== "";
 
   const sourceChanged =
     draft.text !== "" &&
     (draft.sourceMinutes !== minutes ||
       draft.language !== minutesLanguage);
 
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function restoreRecap() {
+      try {
+        const response = await fetch(
+          `http://localhost:5001/api/meetings/${meetingId}/recap`,
+          {
+            credentials: "include",
+            cache: "no-store",
+            signal: controller.signal,
+          },
+        );
+
+        const result = await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+            result.message || "Could not load the recap.",
+          );
+        }
+
+        if (!isSavedRecap(result.recap)) {
+          throw new Error("The server returned invalid recap data.");
+        }
+
+        if (controller.signal.aborted) return;
+
+        setDraft(result.recap);
+        setLoadError("");
+        setStatus(
+          result.recap.text ? "Saved recap restored." : "",
+        );
+      } catch (error) {
+        if (controller.signal.aborted) return;
+
+        setLoadError(
+          error instanceof Error
+            ? error.message
+            : "Could not load the recap.",
+        );
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    void restoreRecap();
+
+    return () => controller.abort();
+  }, [meetingId]);
+
   async function generateRecap() {
-    if (disabled || requestRef.current || !minutes.trim()) return;
+    if (isBusy || requestRef.current || !minutes.trim()) return;
 
     if (
       draft.text &&
@@ -112,10 +162,15 @@ function MeetingRecap({
       const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(result.message || "Could not generate recap.");
+        throw new Error(
+          result.message || "Could not generate recap.",
+        );
       }
 
-      if (typeof result.recap !== "string" || !result.recap.trim()) {
+      if (
+        typeof result.recap !== "string" ||
+        !result.recap.trim()
+      ) {
         throw new Error("The server returned an invalid recap.");
       }
 
@@ -138,18 +193,46 @@ function MeetingRecap({
     }
   }
 
-  function saveRecap() {
+  async function saveRecap() {
+    if (isBusy || requestRef.current) return;
+
+    requestRef.current = true;
+    setIsSaving(true);
+    setStatus("");
+    setError("");
+
     try {
-      localStorage.setItem(
-        `meeting-recap-${meetingId}`,
-        JSON.stringify(draft),
+      const response = await fetch(
+        `http://localhost:5001/api/meetings/${meetingId}/recap`,
+        {
+          method: "PUT",
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(draft),
+        },
       );
 
-      setStatus("Recap saved in this browser.");
-      setError("");
-    } catch {
-      setStatus("");
-      setError("Could not save the recap. Copy it before leaving.");
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          result.message || "Could not save the recap.",
+        );
+      }
+
+      setStatus("Recap saved to your account.");
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Could not save the recap. Copy it before leaving.",
+      );
+      setStatus("Changes have not been saved.");
+    } finally {
+      requestRef.current = false;
+      setIsSaving(false);
     }
   }
 
@@ -171,8 +254,8 @@ function MeetingRecap({
       <button
         type="button"
         onClick={generateRecap}
-        disabled={disabled || isGenerating || !minutes.trim()}
-        className="mt-4 rounded-lg bg-indigo-600 px-5 py-3 font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+        disabled={isBusy || !minutes.trim()}
+        className="mt-4 cursor-pointer rounded-lg bg-indigo-600 px-5 py-3 font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {isGenerating ? "Generating recap..." : "Generate recap"}
       </button>
@@ -203,7 +286,7 @@ function MeetingRecap({
               }));
               setStatus("You have unsaved changes.");
             }}
-            disabled={disabled || isGenerating}
+            disabled={isBusy}
             rows={8}
             className="mt-3 w-full rounded-lg border border-slate-300 p-4 leading-relaxed text-slate-700 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-200"
           />
@@ -211,38 +294,52 @@ function MeetingRecap({
           <button
             type="button"
             onClick={saveRecap}
-            disabled={disabled || isGenerating}
-            className="mt-4 rounded-lg bg-emerald-700 px-5 py-3 font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
+            disabled={isBusy}
+            className="mt-4 cursor-pointer rounded-lg bg-emerald-700 px-5 py-3 font-medium text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Save recap
+            {isSaving ? "Saving recap..." : "Save recap"}
           </button>
 
           <MinutesReader
             key={`${draft.language}:${draft.text}`}
             text={draft.text}
             minutesLanguage={draft.language}
-            disabled={disabled || isGenerating}
+            disabled={isBusy}
           />
         </div>
       )}
 
       <p role="status" className="mt-3 text-sm text-slate-600">
-        {isGenerating ? "Preparing your recap..." : status}
+        {isLoading
+          ? "Loading saved recap..."
+          : isSaving
+            ? "Saving recap..."
+            : isGenerating
+              ? "Preparing your recap..."
+              : status}
       </p>
+
+      {loadError && (
+        <div className="mt-3">
+          <p role="alert" className="text-sm text-red-600">
+            {loadError}
+          </p>
+
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-2 cursor-pointer font-medium text-indigo-600 hover:underline"
+          >
+            Reload and try again
+          </button>
+        </div>
+      )}
 
       {error && (
         <p role="alert" className="mt-3 text-sm text-red-600">
           {error}
         </p>
       )}
-
-      <MeetingRecap
-  key={meetingId}
-  meetingId={meetingId}
-  minutes={minutes}
-  minutesLanguage={minutesLanguage}
-  disabled={disabled || isGenerating}
-/>
     </section>
   );
 }

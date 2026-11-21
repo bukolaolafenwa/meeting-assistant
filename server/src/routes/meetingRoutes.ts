@@ -125,3 +125,339 @@ meetingRouter.get("/:meetingId", async (req, res) => {
     });
   }
 });
+
+// Load a transcript only if the meeting belongs to this user.
+meetingRouter.get("/:meetingId/transcript", async (req, res) => {
+  const { meetingId } = req.params;
+
+  if (!isValidObjectId(meetingId)) {
+    res.status(404).json({ message: "Meeting not found." });
+    return;
+  }
+
+  try {
+    const meeting = await Meeting.findOne({
+      _id: meetingId,
+      owner: res.locals.user.id,
+    }).select("transcript");
+
+    if (!meeting) {
+      res.status(404).json({ message: "Meeting not found." });
+      return;
+    }
+
+    res.setHeader("Cache-Control", "no-store");
+
+    res.json({
+      transcript: meeting.transcript ?? "",
+    });
+  } catch {
+    res.status(500).json({
+      message: "Could not load the transcript.",
+    });
+  }
+});
+
+// Save a transcript only if the meeting belongs to this user.
+meetingRouter.put("/:meetingId/transcript", async (req, res) => {
+  const { meetingId } = req.params;
+  const { transcript } = req.body ?? {};
+
+  if (!isValidObjectId(meetingId)) {
+    res.status(404).json({ message: "Meeting not found." });
+    return;
+  }
+
+  if (
+    typeof transcript !== "string" ||
+    transcript.length > 100000
+  ) {
+    res.status(400).json({
+      message: "The transcript must contain at most 100,000 characters.",
+    });
+    return;
+  }
+
+  try {
+    const meeting = await Meeting.findOneAndUpdate(
+      {
+        _id: meetingId,
+        owner: res.locals.user.id,
+      },
+      {
+        $set: { transcript },
+      },
+      {
+        new: true,
+        runValidators: true,
+      },
+    ).select("transcript");
+
+    if (!meeting) {
+      res.status(404).json({ message: "Meeting not found." });
+      return;
+    }
+
+    res.setHeader("Cache-Control", "no-store");
+
+    res.json({
+      message: "Transcript saved.",
+      transcript: meeting.transcript ?? "",
+    });
+  } catch {
+    res.status(500).json({
+      message: "Could not save the transcript.",
+    });
+  }
+});
+
+// Load saved minutes belonging to the signed-in user.
+meetingRouter.get("/:meetingId/minutes", async (req, res) => {
+  const { meetingId } = req.params;
+
+  if (!isValidObjectId(meetingId)) {
+    res.status(404).json({ message: "Meeting not found." });
+    return;
+  }
+
+  try {
+    const meeting = await Meeting.findOne({
+      _id: meetingId,
+      owner: res.locals.user.id,
+    }).select(
+      "minutes minutesSourceTranscript minutesLanguage minutesReviewedVersion",
+    );
+
+    if (!meeting) {
+      res.status(404).json({ message: "Meeting not found." });
+      return;
+    }
+
+    res.setHeader("Cache-Control", "no-store");
+
+    res.json({
+      minutes: meeting.minutes ?? "",
+      sourceTranscript: meeting.minutesSourceTranscript ?? "",
+      minutesLanguage: meeting.minutesLanguage ?? "English",
+      reviewedVersion: meeting.minutesReviewedVersion ?? "",
+    });
+  } catch {
+    res.status(500).json({
+      message: "Could not load saved minutes.",
+    });
+  }
+});
+
+// Save draft or reviewed minutes belonging to the signed-in user.
+meetingRouter.put("/:meetingId/minutes", async (req, res) => {
+  const { meetingId } = req.params;
+
+  const {
+    minutes,
+    sourceTranscript,
+    minutesLanguage,
+    markReviewed,
+  } = req.body ?? {};
+
+  const languages = [
+    "English",
+    "French",
+    "Spanish",
+    "Portuguese",
+    "German",
+  ];
+
+  if (!isValidObjectId(meetingId)) {
+    res.status(404).json({ message: "Meeting not found." });
+    return;
+  }
+
+  if (
+    typeof minutes !== "string" ||
+    minutes.length > 100000 ||
+    typeof sourceTranscript !== "string" ||
+    sourceTranscript.length > 100000 ||
+    typeof minutesLanguage !== "string" ||
+    !languages.includes(minutesLanguage) ||
+    typeof markReviewed !== "boolean"
+  ) {
+    res.status(400).json({
+      message: "Provide valid minutes, source transcript, and language.",
+    });
+    return;
+  }
+
+  if (markReviewed && !minutes.trim()) {
+    res.status(400).json({
+      message: "Empty minutes cannot be marked as reviewed.",
+    });
+    return;
+  }
+
+  const reviewedVersion = markReviewed
+    ? JSON.stringify({
+        minutes,
+        sourceTranscript,
+        minutesLanguage,
+      })
+    : "";
+
+  try {
+    // When reviewing, the saved transcript must still match the source.
+    const meeting = await Meeting.findOneAndUpdate(
+      {
+        _id: meetingId,
+        owner: res.locals.user.id,
+        ...(markReviewed ? { transcript: sourceTranscript } : {}),
+      },
+      {
+        $set: {
+          minutes,
+          minutesSourceTranscript: sourceTranscript,
+          minutesLanguage,
+          minutesReviewedVersion: reviewedVersion,
+        },
+      },
+      {
+        new: true,
+        runValidators: true,
+      },
+    ).select("_id");
+
+    if (!meeting) {
+      const ownedMeeting = await Meeting.exists({
+        _id: meetingId,
+        owner: res.locals.user.id,
+      });
+
+      if (!ownedMeeting) {
+        res.status(404).json({ message: "Meeting not found." });
+        return;
+      }
+
+      res.status(409).json({
+        message:
+          "The saved transcript differs from the source for these minutes. Save the current transcript and generate minutes again before marking them as reviewed.",
+      });
+      return;
+    }
+
+    res.setHeader("Cache-Control", "no-store");
+
+    res.json({
+      message: markReviewed
+        ? "Minutes saved and marked as reviewed."
+        : "Draft minutes saved to your account.",
+      reviewedVersion,
+    });
+  } catch {
+    res.status(500).json({
+      message: "Could not save the minutes.",
+    });
+  }
+});
+
+
+// Load the signed-in user's meeting recap.
+meetingRouter.get("/:meetingId/recap", async (req, res) => {
+  const { meetingId } = req.params;
+
+  if (!isValidObjectId(meetingId)) {
+    res.status(404).json({ message: "Meeting not found." });
+    return;
+  }
+
+  try {
+    const meeting = await Meeting.findOne({
+      _id: meetingId,
+      owner: res.locals.user.id,
+    }).select("recapText recapSourceMinutes recapLanguage");
+
+    if (!meeting) {
+      res.status(404).json({ message: "Meeting not found." });
+      return;
+    }
+
+    res.setHeader("Cache-Control", "no-store");
+
+    res.json({
+      recap: {
+        text: meeting.recapText ?? "",
+        sourceMinutes: meeting.recapSourceMinutes ?? "",
+        language: meeting.recapLanguage ?? "English",
+      },
+    });
+  } catch {
+    res.status(500).json({
+      message: "Could not load the recap.",
+    });
+  }
+});
+
+// Save the signed-in user's meeting recap.
+meetingRouter.put("/:meetingId/recap", async (req, res) => {
+  const { meetingId } = req.params;
+  const { text, sourceMinutes, language } = req.body ?? {};
+
+  const languages = [
+    "English",
+    "French",
+    "Spanish",
+    "Portuguese",
+    "German",
+  ];
+
+  if (!isValidObjectId(meetingId)) {
+    res.status(404).json({ message: "Meeting not found." });
+    return;
+  }
+
+  if (
+    typeof text !== "string" ||
+    text.length > 100000 ||
+    typeof sourceMinutes !== "string" ||
+    sourceMinutes.length > 100000 ||
+    typeof language !== "string" ||
+    !languages.includes(language)
+  ) {
+    res.status(400).json({
+      message: "Provide valid recap text, source minutes, and language.",
+    });
+    return;
+  }
+
+  try {
+    const meeting = await Meeting.findOneAndUpdate(
+      {
+        _id: meetingId,
+        owner: res.locals.user.id,
+      },
+      {
+        $set: {
+          recapText: text,
+          recapSourceMinutes: sourceMinutes,
+          recapLanguage: language,
+        },
+      },
+      {
+        new: true,
+        runValidators: true,
+      },
+    ).select("_id");
+
+    if (!meeting) {
+      res.status(404).json({ message: "Meeting not found." });
+      return;
+    }
+
+    res.setHeader("Cache-Control", "no-store");
+
+    res.json({
+      message: "Recap saved to your account.",
+    });
+  } catch {
+    res.status(500).json({
+      message: "Could not save the recap.",
+    });
+  }
+});

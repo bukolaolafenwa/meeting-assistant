@@ -32,6 +32,53 @@ const meetingSchema = new Schema(
       default: "",
       maxlength: 10000,
     },
+
+    transcript: {
+      type: String,
+      default: "",
+      maxlength: 100000,
+    },
+
+    minutes: {
+  type: String,
+  default: "",
+  maxlength: 100000,
+},
+
+minutesSourceTranscript: {
+  type: String,
+  default: "",
+  maxlength: 100000,
+},
+
+minutesLanguage: {
+  type: String,
+  enum: ["English", "French", "Spanish", "Portuguese", "German"],
+  default: "English",
+},
+
+minutesReviewedVersion: {
+  type: String,
+  default: "",
+},
+
+recapText: {
+  type: String,
+  default: "",
+  maxlength: 100000,
+},
+
+recapSourceMinutes: {
+  type: String,
+  default: "",
+  maxlength: 100000,
+},
+
+recapLanguage: {
+  type: String,
+  enum: ["English", "French", "Spanish", "Portuguese", "German"],
+  default: "English",
+},
   },
   { timestamps: true },
 );

@@ -25,15 +25,11 @@ function MeetingAudio({ meeting }: MeetingAudioProps) {
   const [isUploading, setIsUploading] = useState(false);
   const [uploadStatus, setUploadStatus] = useState("");
 
-  const [transcript, setTranscript] = useState<string>(() => {
-    try {
-      return (
-        localStorage.getItem(`meeting-transcript-${meetingId}`) || ""
-      );
-    } catch {
-      return "";
-    }
-  });
+  const [transcript, setTranscript] = useState("");
+  const [isLoadingTranscript, setIsLoadingTranscript] = useState(true);
+  const [isSavingTranscript, setIsSavingTranscript] = useState(false);
+  const [transcriptLoadError, setTranscriptLoadError] = useState("");
+  const transcriptRequestRef = useRef(false);
 
   const [transcriptStatus, setTranscriptStatus] = useState("");
   const [isTranscribing, setIsTranscribing] = useState(false);
@@ -45,11 +41,14 @@ function MeetingAudio({ meeting }: MeetingAudioProps) {
   const saveVersionRef = useRef(0);
 
   const isBusy =
-    isStarting ||
-    isLoadingAudio ||
-    isUploading ||
-    isTranscribing ||
-    isRecording;
+  isStarting ||
+  isLoadingAudio ||
+  isUploading ||
+  isTranscribing ||
+  isRecording ||
+  isLoadingTranscript ||
+  isSavingTranscript ||
+  transcriptLoadError !== "";
 
   // Clean up the microphone and temporary playback URL.
   useEffect(() => {
@@ -113,6 +112,61 @@ function MeetingAudio({ meeting }: MeetingAudioProps) {
     };
   }, [meetingId]);
 
+  // Restore the transcript saved in MongoDB.
+useEffect(() => {
+  const controller = new AbortController();
+
+  async function restoreTranscript() {
+    try {
+      const response = await fetch(
+        `http://localhost:5001/api/meetings/${meetingId}/transcript`,
+        {
+          credentials: "include",
+          cache: "no-store",
+          signal: controller.signal,
+        },
+      );
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          result.message || "Could not load the transcript.",
+        );
+      }
+
+      if (typeof result.transcript !== "string") {
+        throw new Error("The server returned an invalid transcript.");
+      }
+
+      if (controller.signal.aborted) return;
+
+      setTranscript(result.transcript);
+      setTranscriptStatus(
+        result.transcript ? "Saved transcript restored." : "",
+      );
+      setTranscriptLoadError("");
+    } catch (error) {
+      if (controller.signal.aborted) return;
+
+      setTranscriptLoadError(
+        error instanceof Error
+          ? error.message
+          : "Could not load the transcript.",
+      );
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsLoadingTranscript(false);
+      }
+    }
+  }
+
+  void restoreTranscript();
+
+  return () => controller.abort();
+}, [meetingId]);
+
+
   function stopMicrophone() {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
@@ -127,18 +181,8 @@ function MeetingAudio({ meeting }: MeetingAudioProps) {
     setAudioFile(file);
     setAudioUrl(url);
     setError("");
-    setTranscript("");
-    setTranscriptStatus("");
     setUploadStatus("");
     setSaveStatus("Saving audio...");
-
-    try {
-      localStorage.removeItem(`meeting-transcript-${meetingId}`);
-    } catch {
-      setError(
-        "Could not clear the previous saved transcript. Browser storage is unavailable.",
-      );
-    }
 
     const version = ++saveVersionRef.current;
 
@@ -388,22 +432,60 @@ function MeetingAudio({ meeting }: MeetingAudioProps) {
     }
   }
 
-  // This function is outside the effects and other functions.
-  function saveTranscript() {
-    try {
-      localStorage.setItem(
-        `meeting-transcript-${meetingId}`,
-        transcript,
-      );
 
-      setTranscriptStatus("Transcript saved in this browser.");
-    } catch {
-      setTranscriptStatus("");
-      setError(
-        "Could not save the transcript. Copy the text before leaving.",
+ async function saveTranscript() {
+  if (isBusy || transcriptRequestRef.current) return;
+
+  transcriptRequestRef.current = true;
+  setIsSavingTranscript(true);
+  setTranscriptStatus("");
+  setError("");
+
+  const textToSave = transcript;
+
+  try {
+    const response = await fetch(
+      `http://localhost:5001/api/meetings/${meetingId}/transcript`,
+      {
+        method: "PUT",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          transcript: textToSave,
+        }),
+      },
+    );
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        result.message || "Could not save the transcript.",
       );
     }
+
+    if (mountedRef.current) {
+      setTranscriptStatus("Transcript saved to your account.");
+    }
+  } catch (error) {
+    if (mountedRef.current) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Could not save the transcript. Copy the text before leaving.",
+      );
+      setTranscriptStatus("You have unsaved changes.");
+    }
+  } finally {
+    transcriptRequestRef.current = false;
+
+    if (mountedRef.current) {
+      setIsSavingTranscript(false);
+    }
   }
+}
 
   const buttonClasses =
     "rounded-lg px-5 py-3 font-medium text-white " +
@@ -469,15 +551,37 @@ function MeetingAudio({ meeting }: MeetingAudioProps) {
         />
       </div>
 
-      <p role="status" className="mt-4 text-sm text-slate-600">
-        {isLoadingAudio ? "Loading saved audio..." : saveStatus}
-      </p>
+     <p role="status" className="mt-4 text-sm text-slate-600">
+  {isLoadingAudio ? "Loading saved audio..." : saveStatus}
+</p>
 
-      {error && (
-        <p role="alert" className="mt-4 text-sm text-red-600">
-          {error}
-        </p>
-      )}
+{isLoadingTranscript && (
+  <p role="status" className="mt-4 text-sm text-slate-600">
+    Loading saved transcript...
+  </p>
+)}
+
+{transcriptLoadError && (
+  <div className="mt-4">
+    <p role="alert" className="text-sm text-red-600">
+      {transcriptLoadError}
+    </p>
+
+    <button
+      type="button"
+      onClick={() => window.location.reload()}
+      className="mt-2 cursor-pointer font-medium text-indigo-600 hover:underline"
+    >
+      Reload and try again
+    </button>
+  </div>
+)}
+
+{error && (
+  <p role="alert" className="mt-4 text-sm text-red-600">
+    {error}
+  </p>
+)}
 
       {audioFile && audioUrl && (
         <div className="mt-6 rounded-xl bg-slate-50 p-4">
@@ -574,7 +678,7 @@ function MeetingAudio({ meeting }: MeetingAudioProps) {
             disabled={isBusy}
             className={`${buttonClasses} mt-4 bg-indigo-600 hover:bg-indigo-700 cursor-pointer`}
           >
-            Save transcript
+            {isSavingTranscript ? "Saving transcript..." : "Save transcript"}
           </button>
 
           <p role="status" className="mt-3 text-sm text-slate-600">
