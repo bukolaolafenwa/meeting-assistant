@@ -101,6 +101,7 @@ const [minutesLanguage, setMinutesLanguage] = useState(() => {
         "http://localhost:5001/api/minutes/generate",
         {
           method: "POST",
+          credentials: "include",
           headers: {
             "Content-Type": "application/json",
           },

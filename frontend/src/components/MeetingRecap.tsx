@@ -98,6 +98,7 @@ function MeetingRecap({
         "http://localhost:5001/api/minutes/recap",
         {
           method: "POST",
+          credentials: "include",
           headers: {
             "Content-Type": "application/json",
           },

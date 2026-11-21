@@ -5,7 +5,9 @@ import type { Meeting } from "../types/meeting";
 
 type DashboardProps = {
   meetings: Meeting[];
-  onCreateMeeting: (meeting: Meeting) => void;
+  onCreateMeeting: (
+  meeting: Omit<Meeting, "id">,
+) => Promise<void>;
   onOpenMeeting: (id: string) => void;
 };
 
@@ -50,10 +52,12 @@ const filteredMeetings = meetings.filter((meeting) => {
   return searchableText.includes(query);
 });
 
-  function handleCreateMeeting(meeting: Meeting) {
-    onCreateMeeting(meeting);
-    setShowForm(false);
-  }
+  async function handleCreateMeeting(
+  meeting: Omit<Meeting, "id">,
+): Promise<void> {
+  await onCreateMeeting(meeting);
+  setShowForm(false);
+}
 
   return (
     <>

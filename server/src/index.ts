@@ -8,17 +8,55 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import OpenAI, { toFile } from "openai";
 import { readFile, unlink } from "node:fs/promises";
+import { connectDatabase } from "./config/database";
+import { authRouter } from "./routes/authRoutes";
+import { User } from "./models/User";
+import cookieParser from "cookie-parser";
+import { Session } from "./models/Session";
+import { requireAuth } from "./middleware/requireAuth";
+import { meetingRouter } from "./routes/meetingRoutes";
+
 
 const app = express();
 const port = Number(process.env.PORT) || 5001;
 
+const clientOrigin =
+  process.env.CLIENT_ORIGIN || "http://localhost:5173";
+
 app.use(
   cors({
-    origin: process.env.CLIENT_ORIGIN || "http://localhost:5173",
+    origin: clientOrigin,
+    credentials: true,
   }),
 );
 
 app.use(express.json());
+app.use(cookieParser());
+
+// Reject browser mutations originating from another website.
+// Requests without Origin, such as Postman requests, remain usable.
+app.use((req, res, next) => {
+  const changesData = !["GET", "HEAD", "OPTIONS"].includes(req.method);
+  const origin = req.get("Origin");
+
+  if (
+    changesData &&
+    ((origin && origin !== clientOrigin) ||
+      req.get("Sec-Fetch-Site") === "cross-site")
+  ) {
+    res.status(403).json({
+      message: "Request origin is not allowed.",
+    });
+    return;
+  }
+
+  next();
+});
+
+app.use("/api/auth", authRouter);
+app.use("/api/meetings", meetingRouter);
+app.use("/api/audio", requireAuth);
+app.use("/api/minutes", requireAuth);
 
 // Create the uploads folder if it does not exist.
 const uploadDirectory = path.resolve("uploads");
@@ -492,6 +530,23 @@ const handleError: ErrorRequestHandler = (error, _req, res, _next) => {
 
 app.use(handleError);
 
-app.listen(port, () => {
-  console.log(`Server running at http://localhost:${port}`);
-});
+async function startServer(): Promise<void> {
+  try {
+    await connectDatabase();
+    await User.init();
+    await Session.init();
+
+    app.listen(port, () => {
+      console.log(`Server running at http://localhost:${port}`);
+    });
+  } catch (error) {
+    console.error(
+      "Server startup failed:",
+      error instanceof Error ? error.message : "Unknown error",
+    );
+
+    process.exit(1);
+  }
+}
+
+void startServer();

@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { Meeting } from "../types/meeting";
 
 type MeetingFormProps = {
-  onCreateMeeting: (meeting: Meeting) => void;
+  onCreateMeeting: (
+    meeting: Omit<Meeting, "id">,
+  ) => Promise<void>;
 };
 
 function MeetingForm({ onCreateMeeting }: MeetingFormProps) {
@@ -11,20 +13,39 @@ function MeetingForm({ onCreateMeeting }: MeetingFormProps) {
   const [date, setDate] = useState("");
   const [attendees, setAttendees] = useState("");
   const [agenda, setAgenda] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState("");
+  const savingRef = useRef(false);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function handleSubmit(
+  event: FormEvent<HTMLFormElement>,
+) {
+  event.preventDefault();
 
-    if (!title.trim()) return;
+  if (savingRef.current || !title.trim() || !date) return;
 
-    onCreateMeeting({
-      id: crypto.randomUUID(),
+  savingRef.current = true;
+  setIsSaving(true);
+  setError("");
+
+  try {
+    await onCreateMeeting({
       title: title.trim(),
       date,
       attendees: attendees.trim(),
       agenda: agenda.trim(),
     });
+  } catch (error) {
+    setError(
+      error instanceof Error
+        ? error.message
+        : "Could not save your meeting. Please try again.",
+    );
+  } finally {
+    savingRef.current = false;
+    setIsSaving(false);
   }
+}
 
   const inputClasses =
     "mt-2 w-full rounded-lg border border-slate-300 px-4 py-3 " +
@@ -105,12 +126,19 @@ function MeetingForm({ onCreateMeeting }: MeetingFormProps) {
           />
         </div>
 
-        <button
-          type="submit"
-          className="rounded-lg bg-indigo-600 px-5 py-3 font-medium text-white hover:bg-indigo-700 cursor-pointer"
-        >
-          Create meeting
-        </button>
+       {error && (
+  <p role="alert" className="text-sm text-red-700">
+    {error}
+  </p>
+)}
+
+<button
+  type="submit"
+  disabled={isSaving}
+  className="cursor-pointer rounded-lg bg-indigo-600 px-5 py-3 font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+>
+  {isSaving ? "Saving meeting..." : "Create meeting"}
+</button>
       </form>
     </section>
   );

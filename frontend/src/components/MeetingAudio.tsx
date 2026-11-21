@@ -306,6 +306,7 @@ function MeetingAudio({ meeting }: MeetingAudioProps) {
         "http://localhost:5001/api/audio/upload",
         {
           method: "POST",
+          credentials: "include",
           body: formData,
         },
       );
@@ -353,6 +354,7 @@ function MeetingAudio({ meeting }: MeetingAudioProps) {
         "http://localhost:5001/api/audio/transcribe",
         {
           method: "POST",
+          credentials: "include",
           body: formData,
         },
       );

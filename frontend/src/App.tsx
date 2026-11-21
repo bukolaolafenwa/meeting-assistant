@@ -1,0 +1,193 @@
+import { useEffect, useState } from "react";
+import Dashboard from "./pages/Dashboard";
+import MeetingDetails from "./pages/MeetingDetails";
+import type { Meeting } from "./types/meeting";
+
+const SELECTED_MEETING_KEY = "meeting-assistant-selected-meeting";
+const MEETINGS_URL = "http://localhost:5001/api/meetings";
+
+function isMeeting(value: unknown): value is Meeting {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+
+  const meeting = value as Record<string, unknown>;
+
+  return (
+    typeof meeting.id === "string" &&
+    typeof meeting.title === "string" &&
+    typeof meeting.date === "string" &&
+    typeof meeting.attendees === "string" &&
+    typeof meeting.agenda === "string"
+  );
+}
+
+function App() {
+  const [meetings, setMeetings] = useState<Meeting[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
+
+  const [selectedMeetingId, setSelectedMeetingId] = useState<
+    string | null
+  >(() => {
+    try {
+      return sessionStorage.getItem(SELECTED_MEETING_KEY);
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      if (selectedMeetingId) {
+        sessionStorage.setItem(
+          SELECTED_MEETING_KEY,
+          selectedMeetingId,
+        );
+      } else {
+        sessionStorage.removeItem(SELECTED_MEETING_KEY);
+      }
+    } catch {
+      // Navigation still works if storage is unavailable.
+    }
+  }, [selectedMeetingId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function fetchMeetings() {
+      try {
+        const response = await fetch(MEETINGS_URL, {
+          credentials: "include",
+          cache: "no-store",
+          signal: controller.signal,
+        });
+
+        const result = await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+            result.message || "Could not load your meetings.",
+          );
+        }
+
+        const records: unknown = result.meetings;
+
+        if (
+          !Array.isArray(records) ||
+          !records.every(isMeeting)
+        ) {
+          throw new Error("The server returned invalid meeting data.");
+        }
+
+        if (controller.signal.aborted) return;
+
+        setMeetings(records);
+        setLoadError("");
+
+        // Restore the selected meeting only if this account can access it.
+        setSelectedMeetingId((currentId) =>
+          records.some((meeting) => meeting.id === currentId)
+            ? currentId
+            : null,
+        );
+      } catch (error) {
+        if (controller.signal.aborted) return;
+
+        setLoadError(
+          error instanceof Error
+            ? error.message
+            : "Could not load your meetings.",
+        );
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    void fetchMeetings();
+
+    return () => controller.abort();
+  }, [loadAttempt]);
+
+  async function handleCreateMeeting(
+    meeting: Omit<Meeting, "id">,
+  ): Promise<void> {
+    const response = await fetch(MEETINGS_URL, {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(meeting),
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        result.message || "Could not save your meeting.",
+      );
+    }
+
+    if (!isMeeting(result.meeting)) {
+      throw new Error("The server returned invalid meeting data.");
+    }
+
+    const savedMeeting = result.meeting;
+
+    setMeetings((previous) => [savedMeeting, ...previous]);
+  }
+
+  function retryLoading() {
+    setIsLoading(true);
+    setLoadError("");
+    setLoadAttempt((previous) => previous + 1);
+  }
+
+  const selectedMeeting = meetings.find(
+    (meeting) => meeting.id === selectedMeetingId,
+  );
+
+  return (
+    <main className="min-h-screen bg-slate-100 px-6 py-10">
+      <div className="mx-auto max-w-5xl">
+        {isLoading ? (
+          <p role="status" className="text-slate-600">
+            Loading your meetings...
+          </p>
+        ) : loadError ? (
+          <div className="rounded-xl bg-white p-6 shadow-sm">
+            <p role="alert" className="text-red-700">
+              {loadError}
+            </p>
+
+            <button
+              type="button"
+              onClick={retryLoading}
+              className="mt-4 cursor-pointer rounded-lg bg-indigo-600 px-5 py-3 font-medium text-white hover:bg-indigo-700"
+            >
+              Try again
+            </button>
+          </div>
+        ) : selectedMeeting ? (
+          <MeetingDetails
+            key={selectedMeeting.id}
+            meeting={selectedMeeting}
+            onBack={() => setSelectedMeetingId(null)}
+          />
+        ) : (
+          <Dashboard
+            meetings={meetings}
+            onCreateMeeting={handleCreateMeeting}
+            onOpenMeeting={setSelectedMeetingId}
+          />
+        )}
+      </div>
+    </main>
+  );
+}
+
+export default App;
