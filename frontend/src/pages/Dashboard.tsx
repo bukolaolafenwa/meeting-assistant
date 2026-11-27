@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import MeetingForm from "../components/MeetingForm";
 import MeetingCard from "../components/MeetingCard";
 import type { Meeting } from "../types/meeting";
@@ -6,9 +6,15 @@ import type { Meeting } from "../types/meeting";
 type DashboardProps = {
   meetings: Meeting[];
   onCreateMeeting: (
-  meeting: Omit<Meeting, "id">,
-) => Promise<void>;
+    meeting: Omit<Meeting, "id">,
+  ) => Promise<void>;
   onOpenMeeting: (id: string) => void;
+};
+
+type SearchResult = {
+  query: string;
+  ids: string[];
+  error: string;
 };
 
 function Dashboard({
@@ -17,47 +23,116 @@ function Dashboard({
   onOpenMeeting,
 }: DashboardProps) {
   const [showForm, setShowForm] = useState(false);
-
   const [searchQuery, setSearchQuery] = useState("");
 
-const query = searchQuery.trim().toLowerCase();
+  const [searchResult, setSearchResult] = useState<SearchResult>({
+    query: "",
+    ids: [],
+    error: "",
+  });
 
-const filteredMeetings = meetings.filter((meeting) => {
-  if (!query) return true;
+  const query = searchQuery.trim();
 
-  let transcript = "";
-  let minutes = "";
+  useEffect(() => {
+    if (!query) return;
 
-  try {
-    transcript =
-      localStorage.getItem(`meeting-transcript-${meeting.id}`) || "";
+    const controller = new AbortController();
 
-    minutes =
-      localStorage.getItem(`meeting-minutes-${meeting.id}`) || "";
-  } catch {
-    // Meeting details can still be searched if storage is unavailable.
-  }
+    // Wait briefly so we do not send a request for every keystroke.
+    const timeoutId = window.setTimeout(() => {
+      async function searchMeetings() {
+        try {
+          const response = await fetch(
+            `http://localhost:5001/api/meetings?q=${encodeURIComponent(query)}`,
+            {
+              credentials: "include",
+              cache: "no-store",
+              signal: controller.signal,
+            },
+          );
 
-  const searchableText = [
-    meeting.title,
-    meeting.date,
-    meeting.attendees,
-    meeting.agenda,
-    transcript,
-    minutes,
-  ]
-    .join(" ")
-    .toLowerCase();
+          const result = await response.json();
 
-  return searchableText.includes(query);
-});
+          if (!response.ok) {
+            throw new Error(
+              result.message || "Could not search your meetings.",
+            );
+          }
+
+          const records: unknown = result.meetings;
+
+          if (!Array.isArray(records)) {
+            throw new Error("The server returned invalid search results.");
+          }
+
+          const ids = records.map((record: unknown) => {
+            if (
+              typeof record !== "object" ||
+              record === null ||
+              !("id" in record) ||
+              typeof record.id !== "string"
+            ) {
+              throw new Error(
+                "The server returned invalid search results.",
+              );
+            }
+
+            return record.id;
+          });
+
+          if (controller.signal.aborted) return;
+
+          setSearchResult({
+            query,
+            ids,
+            error: "",
+          });
+        } catch (error) {
+          if (controller.signal.aborted) return;
+
+          setSearchResult({
+            query,
+            ids: [],
+            error:
+              error instanceof Error
+                ? error.message
+                : "Could not search your meetings.",
+          });
+        }
+      }
+
+      void searchMeetings();
+    }, 300);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      controller.abort();
+    };
+  }, [query, meetings]);
+
+  const isSearching =
+    query !== "" && searchResult.query !== query;
+
+  const searchError =
+    query !== "" && searchResult.query === query
+      ? searchResult.error
+      : "";
+
+  const filteredMeetings = !query
+    ? meetings
+    : isSearching || searchError
+      ? []
+      : meetings.filter((meeting) =>
+          searchResult.ids.includes(meeting.id),
+        );
 
   async function handleCreateMeeting(
-  meeting: Omit<Meeting, "id">,
-): Promise<void> {
-  await onCreateMeeting(meeting);
-  setShowForm(false);
-}
+    meeting: Omit<Meeting, "id">,
+  ): Promise<void> {
+    await onCreateMeeting(meeting);
+    setShowForm(false);
+    setSearchQuery("");
+  }
 
   return (
     <>
@@ -81,7 +156,7 @@ const filteredMeetings = meetings.filter((meeting) => {
           onClick={() => setShowForm((previous) => !previous)}
           aria-expanded={showForm}
           aria-controls="meeting-form"
-          className="rounded-lg bg-indigo-600 px-5 py-3 font-medium text-white hover:bg-indigo-700 cursor-pointer"
+          className="cursor-pointer rounded-lg bg-indigo-600 px-5 py-3 font-medium text-white hover:bg-indigo-700"
         >
           {showForm ? "Close form" : "+ Create meeting"}
         </button>
@@ -92,68 +167,99 @@ const filteredMeetings = meetings.filter((meeting) => {
       )}
 
       <div className="mt-8">
-  <label
-    htmlFor="meeting-search"
-    className="block font-medium text-slate-700"
-  >
-    Search previous meetings
-  </label>
+        <label
+          htmlFor="meeting-search"
+          className="block font-medium text-slate-700"
+        >
+          Search previous meetings
+        </label>
 
-  <input
-    id="meeting-search"
-    type="search"
-    value={searchQuery}
-    onChange={(event) => setSearchQuery(event.target.value)}
-    placeholder="Search titles, attendees, transcripts, or minutes..."
-    className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-4 py-3 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-200"
-  />
-
-  <p role="status" className="mt-2 text-sm text-slate-500">
-    {filteredMeetings.length} of {meetings.length} meetings shown
-  </p>
-</div>
-
-      <section aria-label="Meeting list" className="mt-8">
-  {meetings.length === 0 ? (
-    <div className="rounded-2xl bg-white p-10 text-center shadow-sm">
-      <h2 className="text-xl font-semibold text-slate-900">
-        No meetings yet
-      </h2>
-
-      <p className="mt-3 text-slate-600">
-        Click “Create meeting” to add your first meeting.
-      </p>
-    </div>
-  ) : filteredMeetings.length === 0 ? (
-    <div className="rounded-2xl bg-white p-10 text-center shadow-sm">
-      <h2 className="text-xl font-semibold text-slate-900">
-        No matching meetings
-      </h2>
-
-      <p className="mt-3 text-slate-600">
-        Try another keyword or clear your search.
-      </p>
-
-      <button
-        type="button"
-        onClick={() => setSearchQuery("")}
-        className="mt-4 font-medium text-indigo-600 hover:underline cursor-pointer"
-      >
-        Clear search
-      </button>
-    </div>
-  ) : (
-    <div className="grid gap-5 md:grid-cols-2">
-      {filteredMeetings.map((meeting) => (
-        <MeetingCard
-          key={meeting.id}
-          meeting={meeting}
-          onOpenMeeting={onOpenMeeting}
+        <input
+          id="meeting-search"
+          type="search"
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          maxLength={200}
+          placeholder="Search details, transcripts, minutes, or recaps..."
+          className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-4 py-3 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-200"
         />
-      ))}
-    </div>
-  )}
-</section>
+
+        <p className="mt-2 text-sm text-slate-500">
+          Searches content saved to your account.
+        </p>
+
+        <p role="status" className="mt-2 text-sm text-slate-500">
+          {isSearching
+            ? "Searching your meetings..."
+            : searchError
+              ? ""
+              : `${filteredMeetings.length} of ${meetings.length} meetings shown`}
+        </p>
+      </div>
+
+      <section
+        aria-label="Meeting list"
+        aria-busy={isSearching}
+        className="mt-8"
+      >
+        {isSearching ? (
+          <p className="text-slate-600">
+            Finding matching meetings...
+          </p>
+        ) : searchError ? (
+          <div className="rounded-2xl bg-white p-6 shadow-sm">
+            <p role="alert" className="text-red-700">
+              {searchError}
+            </p>
+
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              className="mt-4 cursor-pointer font-medium text-indigo-600 hover:underline"
+            >
+              Clear search
+            </button>
+          </div>
+        ) : meetings.length === 0 ? (
+          <div className="rounded-2xl bg-white p-10 text-center shadow-sm">
+            <h2 className="text-xl font-semibold text-slate-900">
+              No meetings yet
+            </h2>
+
+            <p className="mt-3 text-slate-600">
+              Click “Create meeting” to add your first meeting.
+            </p>
+          </div>
+        ) : filteredMeetings.length === 0 ? (
+          <div className="rounded-2xl bg-white p-10 text-center shadow-sm">
+            <h2 className="text-xl font-semibold text-slate-900">
+              No matching meetings
+            </h2>
+
+            <p className="mt-3 text-slate-600">
+              Try another keyword or clear your search.
+            </p>
+
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              className="mt-4 cursor-pointer font-medium text-indigo-600 hover:underline"
+            >
+              Clear search
+            </button>
+          </div>
+        ) : (
+          <div className="grid gap-5 md:grid-cols-2">
+            {filteredMeetings.map((meeting) => (
+              <MeetingCard
+                key={meeting.id}
+                meeting={meeting}
+                onOpenMeeting={onOpenMeeting}
+              />
+            ))}
+          </div>
+        )}
+      </section>
     </>
   );
 }

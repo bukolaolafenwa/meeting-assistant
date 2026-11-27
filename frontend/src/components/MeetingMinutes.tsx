@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Meeting } from "../types/meeting";
 import MinutesReader from "./MinutesReader";
 import MeetingRecap from "./MeetingRecap";
+import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
 
 
 type MeetingMinutesProps = {
@@ -32,6 +33,30 @@ const [error, setError] = useState("");
 const [loadError, setLoadError] = useState("");
 
 const requestRef = useRef(false);
+
+const [savedMinutesSnapshot, setSavedMinutesSnapshot] = useState(
+  JSON.stringify({
+    minutes: "",
+    sourceTranscript: "",
+    minutesLanguage: "English",
+    reviewedVersion: "",
+  }),
+);
+
+const currentMinutesSnapshot = JSON.stringify({
+  minutes,
+  sourceTranscript,
+  minutesLanguage,
+  reviewedVersion,
+});
+
+useUnsavedChanges(
+  (!isLoadingMinutes &&
+    currentMinutesSnapshot !== savedMinutesSnapshot) ||
+    isGenerating ||
+    isSavingMinutes,
+);
+
 
 const isBusy =
   disabled ||
@@ -87,6 +112,14 @@ useEffect(() => {
       setMinutesLanguage(result.minutesLanguage);
       setOutputLanguage(result.minutesLanguage);
       setReviewedVersion(result.reviewedVersion);
+      setSavedMinutesSnapshot(
+  JSON.stringify({
+    minutes: result.minutes,
+    sourceTranscript: result.sourceTranscript,
+    minutesLanguage: result.minutesLanguage,
+    reviewedVersion: result.reviewedVersion,
+  }),
+);
       setLoadError("");
       setStatus(result.minutes ? "Saved minutes restored." : "");
     } catch (error) {
@@ -235,6 +268,14 @@ async function persistMinutes(markReviewed: boolean) {
     }
 
     setReviewedVersion(result.reviewedVersion);
+    setSavedMinutesSnapshot(
+  JSON.stringify({
+    minutes,
+    sourceTranscript,
+    minutesLanguage,
+    reviewedVersion: result.reviewedVersion,
+  }),
+);
     setStatus(
       markReviewed
         ? "Minutes saved and marked as reviewed."

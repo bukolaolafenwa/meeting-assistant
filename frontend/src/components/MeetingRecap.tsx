@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import MinutesReader from "./MinutesReader";
+import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
 
 type MeetingRecapProps = {
   meetingId: string;
@@ -58,6 +59,20 @@ function MeetingRecap({
 
   const requestRef = useRef(false);
 
+  const [savedRecapSnapshot, setSavedRecapSnapshot] = useState(
+  JSON.stringify({
+    text: "",
+    sourceMinutes: "",
+    language: "English",
+  }),
+);
+
+useUnsavedChanges(
+  (!isLoading && JSON.stringify(draft) !== savedRecapSnapshot) ||
+    isGenerating ||
+    isSaving,
+);
+
   const isBusy =
     disabled ||
     isLoading ||
@@ -99,6 +114,13 @@ function MeetingRecap({
         if (controller.signal.aborted) return;
 
         setDraft(result.recap);
+        setSavedRecapSnapshot(
+  JSON.stringify({
+    text: result.recap.text,
+    sourceMinutes: result.recap.sourceMinutes,
+    language: result.recap.language,
+  }),
+);
         setLoadError("");
         setStatus(
           result.recap.text ? "Saved recap restored." : "",
@@ -222,6 +244,7 @@ function MeetingRecap({
         );
       }
 
+      setSavedRecapSnapshot(JSON.stringify(draft));
       setStatus("Recap saved to your account.");
     } catch (error) {
       setError(

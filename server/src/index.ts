@@ -15,6 +15,7 @@ import cookieParser from "cookie-parser";
 import { Session } from "./models/Session";
 import { requireAuth } from "./middleware/requireAuth";
 import { meetingRouter } from "./routes/meetingRoutes";
+import { audioRouter } from "./routes/audioRoutes";
 
 
 const app = express();
@@ -56,6 +57,7 @@ app.use((req, res, next) => {
 app.use("/api/auth", authRouter);
 app.use("/api/meetings", meetingRouter);
 app.use("/api/audio", requireAuth);
+app.use("/api/audio", audioRouter);
 app.use("/api/minutes", requireAuth);
 
 // Create the uploads folder if it does not exist.
@@ -98,24 +100,6 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-app.post("/api/audio/upload", upload.single("audio"), (req, res) => {
-  if (!req.file) {
-    res.status(400).json({
-      message: "No audio file was provided.",
-    });
-    return;
-  }
-
-  res.status(201).json({
-    message: "Audio uploaded successfully.",
-    audio: {
-      id: req.file.filename,
-      originalName: req.file.originalname,
-      mimeType: req.file.mimetype,
-      size: req.file.size,
-    },
-  });
-});
 
 app.post(
   "/api/audio/transcribe",

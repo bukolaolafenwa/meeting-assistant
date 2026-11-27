@@ -1,5 +1,27 @@
 import { Schema, model } from "mongoose";
 
+const audioSchema = new Schema(
+  {
+    filename: {
+      type: String,
+      required: true,
+    },
+    originalName: {
+      type: String,
+      required: true,
+    },
+    mimeType: {
+      type: String,
+      required: true,
+    },
+    size: {
+      type: Number,
+      required: true,
+    },
+  },
+  { _id: false },
+);
+
 const meetingSchema = new Schema(
   {
     owner: {
@@ -31,6 +53,11 @@ const meetingSchema = new Schema(
       type: String,
       default: "",
       maxlength: 10000,
+    },
+
+    audio: {
+      type: audioSchema,
+      default: null,
     },
 
     transcript: {

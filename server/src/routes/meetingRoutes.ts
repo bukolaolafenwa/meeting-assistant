@@ -75,12 +75,52 @@ meetingRouter.post("/", async (req, res) => {
   }
 });
 
-// List only the signed-in user's meetings.
-meetingRouter.get("/", async (_req, res) => {
+
+// List or search only the signed-in user's meetings.
+meetingRouter.get("/", async (req, res) => {
+  const rawQuery = req.query.q;
+
+  if (
+    rawQuery !== undefined &&
+    (typeof rawQuery !== "string" || rawQuery.length > 200)
+  ) {
+    res.status(400).json({
+      message: "Search must be text containing at most 200 characters.",
+    });
+    return;
+  }
+
+  const query = typeof rawQuery === "string" ? rawQuery.trim() : "";
+
+  // Escape special characters so search treats them as ordinary text.
+  const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+  const searchFields = [
+    "title",
+    "date",
+    "attendees",
+    "agenda",
+    "transcript",
+    "minutes",
+    "recapText",
+  ];
+
   try {
     const meetings = await Meeting.find({
       owner: res.locals.user.id,
-    }).sort({ createdAt: -1 });
+      ...(query
+        ? {
+            $or: searchFields.map((field) => ({
+              [field]: {
+                $regex: escapedQuery,
+                $options: "i",
+              },
+            })),
+          }
+        : {}),
+    })
+      .select("title date attendees agenda")
+      .sort({ createdAt: -1 });
 
     res.setHeader("Cache-Control", "no-store");
 
@@ -93,6 +133,25 @@ meetingRouter.get("/", async (_req, res) => {
     });
   }
 });
+
+// List only the signed-in user's meetings.
+// meetingRouter.get("/", async (_req, res) => {
+//   try {
+//     const meetings = await Meeting.find({
+//       owner: res.locals.user.id,
+//     }).sort({ createdAt: -1 });
+
+//     res.setHeader("Cache-Control", "no-store");
+
+//     res.json({
+//       meetings: meetings.map(toMeetingResponse),
+//     });
+//   } catch {
+//     res.status(500).json({
+//       message: "Could not load meetings.",
+//     });
+//   }
+// });
 
 // Open a meeting only if it belongs to the signed-in user.
 meetingRouter.get("/:meetingId", async (req, res) => {
