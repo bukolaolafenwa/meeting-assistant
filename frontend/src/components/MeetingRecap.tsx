@@ -324,6 +324,7 @@ useUnsavedChanges(
           </button>
 
           <MinutesReader
+            recapMeetingId={sourceChanged ? undefined : meetingId}
             key={`${draft.language}:${draft.text}`}
             text={draft.text}
             minutesLanguage={draft.language}

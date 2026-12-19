@@ -16,6 +16,7 @@ import { Session } from "./models/Session";
 import { requireAuth } from "./middleware/requireAuth";
 import { meetingRouter } from "./routes/meetingRoutes";
 import { audioRouter } from "./routes/audioRoutes";
+import { speechRouter } from "./routes/speechRoutes";
 
 
 const app = express();
@@ -55,6 +56,7 @@ app.use((req, res, next) => {
 });
 
 app.use("/api/auth", authRouter);
+app.use("/api/speech", speechRouter);
 app.use("/api/meetings", meetingRouter);
 app.use("/api/audio", requireAuth);
 app.use("/api/audio", audioRouter);
