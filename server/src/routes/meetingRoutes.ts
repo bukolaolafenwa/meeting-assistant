@@ -1,3 +1,5 @@
+import { cleanPassages, cleanupFailure } from "../services/cleanup";
+import { rateLimit } from "express-rate-limit";
 import { revisionFilter, parseSegments } from "../services/recording";
 import { Router } from "express";
 import { isValidObjectId } from "mongoose";
@@ -218,6 +220,49 @@ meetingRouter.get("/:meetingId/transcript", async (req, res) => {
     res.status(500).json({
       message: "Could not load the transcript.",
     });
+  }
+});
+
+meetingRouter.post("/:meetingId/transcript/clean", rateLimit({
+  message: { code: "APP_LIMIT", message: "Wait one minute before requesting another cleanup." },
+  windowMs: 60000, limit: 3, keyGenerator: (_req, res) => res.locals.user.id,
+}), async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const match = revisionFilter(req.body?.recordingRevision);
+  const input = parseSegments(req.body?.segments);
+  if (!match || !input?.length || !isValidObjectId(req.params.meetingId)) {
+    res.sendStatus(400);
+    return;
+  }
+  const controller = new AbortController();
+  res.once("close", () => controller.abort());
+  let reading = true;
+  try {
+    const meeting = await Meeting.findOne({
+      _id: req.params.meetingId, owner: res.locals.user.id, ...match,
+    }).select("segments recordingRevision transcriptRevision");
+    if (!meeting || meeting.recordingRevision !== meeting.transcriptRevision ||
+        meeting.segments.length !== input.length || input.some((row, index) => {
+          const saved = meeting.segments[index];
+          return row.text !== saved.text || row.start !== saved.start || row.end !== saved.end;
+        })) {
+      res.status(409).json({ message: "Save the current recording and transcript before cleanup." });
+      return;
+    }
+    if (!process.env.GROQ_API_KEY) {
+      res.status(503).json({ message: "Groq is unavailable. You can still edit manually." });
+      return;
+    }
+    reading = false;
+    const lines = await cleanPassages(input.map(row => row.text), process.env.GROQ_API_KEY, controller.signal);
+    res.json({ lines });
+  } catch (error) {
+    if (res.destroyed || controller.signal.aborted) return;
+    const failure = reading
+      ? { status: 503, code: "CLEAN_DATABASE", message: "Could not load the saved passages. Check MongoDB." }
+      : cleanupFailure(error);
+    console.warn("Transcript cleanup:", failure.code);
+    res.status(failure.status).json({ code: failure.code, message: failure.message });
   }
 });
 

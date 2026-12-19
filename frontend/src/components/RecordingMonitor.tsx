@@ -43,16 +43,24 @@ export default function RecordingMonitor({ stream, paused, bytes, elapsed }: Pro
       context.createMediaStreamSource(stream).connect(analyser);
       void context.resume().catch(() => { if (!closed) setUnavailable(true); });
       const samples = new Float32Array(analyser.fftSize);
-      const draw = () => {
+      const history = new Float32Array(128);
+      let last = -100;
+      const draw = (now = 0) => {
+        if (now - last < 45) {
+          frame = requestAnimationFrame(draw);
+          return;
+        }
+        last = now;
         analyser.getFloatTimeDomainData(samples);
         brush.clearRect(0, 0, node.width, node.height);
         brush.fillStyle = "#5eead4";
-        for (let bar = 0; bar < 128; bar++) {
-          let peak = 0;
-          for (let i = bar * 16; i < (bar + 1) * 16; i++) {
-            peak = Math.max(peak, Math.abs(samples[i]));
-          }
-          const height = Math.min(92, 3 + Math.sqrt(peak) * 120);
+        let energy = 0;
+        for (const sample of samples) energy += sample * sample;
+        const rms = Math.sqrt(energy / samples.length);
+        history.copyWithin(0, 1);
+        history[127] = Math.min(92, 3 + 89 * Math.log1p(100 * rms) / Math.log(26));
+        for (let bar = 0; bar < history.length; bar++) {
+          const height = Math.max(3, history[bar]);
           brush.fillRect(bar * 6, (96 - height) / 2, 4, height);
         }
         frame = requestAnimationFrame(draw);
