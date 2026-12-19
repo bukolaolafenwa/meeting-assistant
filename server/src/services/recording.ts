@@ -32,3 +32,10 @@ export function parseSegments(value: unknown): Segment[] | null {
   }
   return segments;
 }
+
+// Each editor has a separate counter because edits don't change recordingRevision.
+export function editFilter(field: string, version: unknown) {
+  if (version === undefined) return {}; // older clients
+  if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0) return null;
+  return { [field]: version === 0 ? { $in: [0, null] } : version };
+}

@@ -60,6 +60,10 @@ const meetingSchema = new Schema(
       default: null,
     },
 
+    transcriptVersion: { type: Number, default: 0 },
+    minutesVersion: { type: Number, default: 0 },
+    recapVersion: { type: Number, default: 0 },
+    cleanupPending: { type: Boolean, default: false },
     recordingRevision: { type: Number, default: 0 },
     transcriptRevision: { type: Number, default: 0 },
     minutesRevision: { type: Number, default: 0 },

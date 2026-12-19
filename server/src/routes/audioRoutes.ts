@@ -196,6 +196,7 @@ audioRouter.put(
         {
           $inc: { recordingRevision: 1 },
           $set: {
+            cleanupPending: false,
             minutesReviewedVersion: "",
             segments: [],
             audio: {

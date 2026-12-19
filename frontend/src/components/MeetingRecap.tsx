@@ -1,3 +1,4 @@
+import { useAutosave } from "../hooks/useAutosave";
 import { API_URL } from "../api";
 import { useEffect, useRef, useState } from "react";
 import MinutesReader from "./MinutesReader";
@@ -9,6 +10,7 @@ type MeetingRecapProps = {
   minutesLanguage: string;
   recordingRevision: number;
   disabled: boolean;
+  reportBlocked: (value: boolean) => void;
 };
 
 type SavedRecap = {
@@ -45,8 +47,9 @@ function MeetingRecap({
   minutes,
   minutesLanguage,
   recordingRevision,
-  disabled,
+  disabled, reportBlocked,
 }: MeetingRecapProps) {
+  const version = useRef(0);
   const [origin, setOrigin] = useState(0);
   const [draft, setDraft] = useState<SavedRecap>({
     text: "",
@@ -89,6 +92,12 @@ useUnsavedChanges(
     (origin !== recordingRevision || draft.sourceMinutes !== minutes ||
       draft.language !== minutesLanguage);
 
+  const dirty = JSON.stringify(draft) !== savedRecapSnapshot;
+  const blocked = dirty || isGenerating || isLoading || isSaving || !!loadError;
+  useEffect(() => reportBlocked(blocked), [blocked, reportBlocked]);
+  useAutosave(JSON.stringify(draft), dirty,
+    !isBusy && !sourceChanged && origin === recordingRevision && !!draft.text.trim() && !error, saveRecap);
+
   useEffect(() => {
     const controller = new AbortController();
 
@@ -117,8 +126,9 @@ useUnsavedChanges(
 
         if (controller.signal.aborted) return;
 
+        version.current = result.version ?? 0;
         setOrigin(result.recapRevision);
-        setDraft(result.recap);
+        setDraft({ text: result.recap.text, sourceMinutes: result.recap.sourceMinutes, language: result.recap.language });
         setSavedRecapSnapshot(
   JSON.stringify({
     text: result.recap.text,
@@ -238,7 +248,7 @@ useUnsavedChanges(
           headers: {
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ ...draft, recordingRevision }),
+          body: JSON.stringify({ ...draft, recordingRevision, version: version.current }),
         },
       );
 
@@ -250,6 +260,7 @@ useUnsavedChanges(
         );
       }
 
+      version.current = result.version ?? version.current + 1;
       setSavedRecapSnapshot(JSON.stringify(draft));
       setStatus("Recap saved to your account.");
     } catch (error) {
@@ -309,13 +320,14 @@ useUnsavedChanges(
             id="meeting-recap"
             value={draft.text}
             onChange={(event) => {
+              setError("");
               setDraft((previous) => ({
                 ...previous,
                 text: event.target.value,
               }));
-              setStatus("You have unsaved changes.");
+              setStatus("Unsaved changes. Non-empty edits save automatically when current.");
             }}
-            disabled={isBusy}
+            readOnly={isBusy}
             rows={8}
             className="mt-3 w-full rounded-lg border border-slate-300 p-4 leading-relaxed text-slate-700 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-200"
           />

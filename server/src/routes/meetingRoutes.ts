@@ -1,6 +1,6 @@
 import { cleanPassages, cleanupFailure } from "../services/cleanup";
 import { rateLimit } from "express-rate-limit";
-import { revisionFilter, parseSegments } from "../services/recording";
+import { editFilter, revisionFilter, parseSegments } from "../services/recording";
 import { Router } from "express";
 import { isValidObjectId } from "mongoose";
 import { Meeting } from "../models/Meeting";
@@ -201,7 +201,7 @@ meetingRouter.get("/:meetingId/transcript", async (req, res) => {
     const meeting = await Meeting.findOne({
       _id: meetingId,
       owner: res.locals.user.id,
-    }).select("transcript segments recordingRevision transcriptRevision");
+    }).select("transcriptVersion cleanupPending transcript segments recordingRevision transcriptRevision");
 
     if (!meeting) {
       res.status(404).json({ message: "Meeting not found." });
@@ -212,6 +212,8 @@ meetingRouter.get("/:meetingId/transcript", async (req, res) => {
 
     res.json({
       recordingRevision: meeting.recordingRevision,
+      version: meeting.transcriptVersion ?? 0,
+      cleanupPending: meeting.cleanupPending === true,
       transcriptRevision: meeting.transcriptRevision,
       segments: meeting.segments,
       transcript: meeting.transcript ?? "",
@@ -286,6 +288,11 @@ meetingRouter.put("/:meetingId/transcript", async (req, res) => {
     return;
   }
 
+  const edits = editFilter("transcriptVersion", req.body?.version);
+  if (!edits) {
+    res.status(400).json({ message: "Invalid edit version." });
+    return;
+  }
   const revision = req.body?.recordingRevision;
   const match = revisionFilter(revision);
   if (!match) {
@@ -303,24 +310,27 @@ meetingRouter.put("/:meetingId/transcript", async (req, res) => {
         _id: meetingId,
         owner: res.locals.user.id,
         ...match,
+        ...edits,
       },
       {
-        $set: { transcript, segments, transcriptRevision: revision },
+        $inc: { transcriptVersion: 1 },
+        $set: { transcript, segments, cleanupPending: req.body.cleanupPending === true, transcriptRevision: revision },
       },
       {
         new: true,
         runValidators: true,
       },
-    ).select("transcript");
+    ).select("transcript transcriptVersion");
 
     if (!meeting) {
-      res.status(409).json({ message: "Recording changed. Reload this meeting." });
+      res.status(409).json({ message: "Recording or text changed elsewhere. Copy your edits and reload this meeting." });
       return;
     }
 
     res.setHeader("Cache-Control", "no-store");
 
     res.json({
+      version: meeting.transcriptVersion,
       message: "Transcript saved.",
       transcript: meeting.transcript ?? "",
     });
@@ -345,7 +355,7 @@ meetingRouter.get("/:meetingId/minutes", async (req, res) => {
       _id: meetingId,
       owner: res.locals.user.id,
     }).select(
-      "minutesRevision minutes minutesSourceTranscript minutesLanguage minutesReviewedVersion",
+      "minutesVersion minutesRevision minutes minutesSourceTranscript minutesLanguage minutesReviewedVersion",
     );
 
     if (!meeting) {
@@ -356,6 +366,7 @@ meetingRouter.get("/:meetingId/minutes", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
 
     res.json({
+      version: meeting.minutesVersion ?? 0,
       minutesRevision: meeting.minutesRevision,
       minutes: meeting.minutes ?? "",
       sourceTranscript: meeting.minutesSourceTranscript ?? "",
@@ -423,6 +434,11 @@ meetingRouter.put("/:meetingId/minutes", async (req, res) => {
       })
     : "";
 
+  const edits = editFilter("minutesVersion", req.body?.version);
+  if (!edits) {
+    res.status(400).json({ message: "Invalid edit version." });
+    return;
+  }
   const revision = req.body?.recordingRevision;
   const match = revisionFilter(revision);
   if (!match) {
@@ -436,10 +452,12 @@ meetingRouter.put("/:meetingId/minutes", async (req, res) => {
         _id: meetingId,
         owner: res.locals.user.id,
         ...match,
+        ...edits,
         ...(revision > 0 ? { transcriptRevision: revision } : {}),
-        ...(markReviewed ? { transcript: sourceTranscript } : {}),
+        ...(markReviewed || req.body.automatic === true ? { transcript: sourceTranscript } : {}),
       },
       {
+        $inc: { minutesVersion: 1 },
         $set: {
           minutes,
           minutesRevision: revision,
@@ -452,7 +470,7 @@ meetingRouter.put("/:meetingId/minutes", async (req, res) => {
         new: true,
         runValidators: true,
       },
-    ).select("_id");
+    ).select("_id minutesVersion");
 
     if (!meeting) {
       const ownedMeeting = await Meeting.exists({
@@ -475,6 +493,7 @@ meetingRouter.put("/:meetingId/minutes", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
 
     res.json({
+      version: meeting.minutesVersion,
       message: markReviewed
         ? "Minutes saved and marked as reviewed."
         : "Draft minutes saved to your account.",
@@ -501,7 +520,7 @@ meetingRouter.get("/:meetingId/recap", async (req, res) => {
     const meeting = await Meeting.findOne({
       _id: meetingId,
       owner: res.locals.user.id,
-    }).select("recapRevision recapText recapSourceMinutes recapLanguage");
+    }).select("recapVersion recapRevision recapText recapSourceMinutes recapLanguage");
 
     if (!meeting) {
       res.status(404).json({ message: "Meeting not found." });
@@ -511,6 +530,7 @@ meetingRouter.get("/:meetingId/recap", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
 
     res.json({
+      version: meeting.recapVersion ?? 0,
       recapRevision: meeting.recapRevision,
       recap: {
         text: meeting.recapText ?? "",
@@ -557,6 +577,11 @@ meetingRouter.put("/:meetingId/recap", async (req, res) => {
     return;
   }
 
+  const edits = editFilter("recapVersion", req.body?.version);
+  if (!edits) {
+    res.status(400).json({ message: "Invalid edit version." });
+    return;
+  }
   const revision = req.body?.recordingRevision;
   const match = revisionFilter(revision);
   if (!match) {
@@ -569,8 +594,11 @@ meetingRouter.put("/:meetingId/recap", async (req, res) => {
         _id: meetingId,
         owner: res.locals.user.id,
         ...match,
+        ...edits,
+        ...(req.body.automatic === true ? { minutes: sourceMinutes, minutesRevision: revision, minutesLanguage: language as (typeof Meeting)["prototype"]["minutesLanguage"] } : {}),
       },
       {
+        $inc: { recapVersion: 1 },
         $set: {
           recapRevision: revision,
           recapText: text,
@@ -582,16 +610,17 @@ meetingRouter.put("/:meetingId/recap", async (req, res) => {
         new: true,
         runValidators: true,
       },
-    ).select("_id");
+    ).select("_id recapVersion");
 
     if (!meeting) {
-      res.status(409).json({ message: "Recording changed. Reload this meeting." });
+      res.status(409).json({ message: "Recording or text changed elsewhere. Copy your edits and reload this meeting." });
       return;
     }
 
     res.setHeader("Cache-Control", "no-store");
 
     res.json({
+      version: meeting.recapVersion,
       message: "Recap saved to your account.",
     });
   } catch {

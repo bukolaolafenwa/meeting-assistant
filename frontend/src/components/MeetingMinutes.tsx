@@ -1,3 +1,4 @@
+import { useAutosave } from "../hooks/useAutosave";
 import { API_URL } from "../api";
 import { useEffect, useRef, useState } from "react";
 import type { Meeting } from "../types/meeting";
@@ -11,21 +12,25 @@ type MeetingMinutesProps = {
   transcript: string;
   recordingRevision: number;
   disabled: boolean;
+  reportBlocked: (value: boolean) => void;
+  outputLanguage: string;
+  setOutputLanguage: (language: string) => void;
 };
 
 function MeetingMinutes({
   meeting,
   transcript,
   recordingRevision,
-  disabled,
+  disabled, reportBlocked, outputLanguage, setOutputLanguage,
 }: MeetingMinutesProps) {
   const meetingId = meeting.id;
 
+  const version = useRef(0);
   const [origin, setOrigin] = useState(0);
   const [minutes, setMinutes] = useState("");
 const [sourceTranscript, setSourceTranscript] = useState("");
 const [reviewedVersion, setReviewedVersion] = useState("");
-const [outputLanguage, setOutputLanguage] = useState("English");
+const [recapBlocked, setRecapBlocked] = useState(true);
 const [minutesLanguage, setMinutesLanguage] = useState("English");
 
 const [isGenerating, setIsGenerating] = useState(false);
@@ -111,11 +116,12 @@ useEffect(() => {
 
       if (controller.signal.aborted) return;
 
+      version.current = result.version ?? 0;
       setOrigin(result.minutesRevision);
       setMinutes(result.minutes);
       setSourceTranscript(result.sourceTranscript);
       setMinutesLanguage(result.minutesLanguage);
-      setOutputLanguage(result.minutesLanguage);
+      if (result.minutes) setOutputLanguage(result.minutesLanguage);
       setReviewedVersion(result.reviewedVersion);
       setSavedMinutesSnapshot(
   JSON.stringify({
@@ -150,6 +156,12 @@ useEffect(() => {
 
   const sourceChanged =
     minutes !== "" && (origin !== recordingRevision || sourceTranscript !== transcript);
+
+  const dirty = currentMinutesSnapshot !== savedMinutesSnapshot;
+  const blocked = dirty || isGenerating || isLoadingMinutes || isSavingMinutes || !!loadError || recapBlocked;
+  useEffect(() => reportBlocked(blocked), [blocked, reportBlocked]);
+  useAutosave(currentMinutesSnapshot, dirty,
+    !isBusy && !sourceChanged && origin === recordingRevision && !!minutes.trim() && !error, saveMinutes);
 
   const isReviewed =
   minutes.trim() !== "" &&
@@ -257,6 +269,7 @@ async function persistMinutes(markReviewed: boolean) {
           sourceTranscript,
           minutesLanguage,
           recordingRevision,
+          version: version.current,
           markReviewed,
         }),
       },
@@ -274,6 +287,7 @@ async function persistMinutes(markReviewed: boolean) {
       throw new Error("The server returned an invalid review status.");
     }
 
+    version.current = result.version ?? version.current + 1;
     setReviewedVersion(result.reviewedVersion);
     setSavedMinutesSnapshot(
   JSON.stringify({
@@ -426,9 +440,10 @@ function downloadMinutes() {
             value={minutes}
             onChange={(event) => {
               setMinutes(event.target.value);
-              setStatus("You have unsaved changes.");
+              setError("");
+              setStatus("Unsaved changes. Non-empty edits save automatically when current.");
             }}
-            disabled={disabled || isGenerating}
+            readOnly={isBusy}
             rows={18}
             className="mt-3 w-full rounded-lg border border-slate-300 p-4 leading-relaxed text-slate-700 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-200"
           />
@@ -465,8 +480,7 @@ function downloadMinutes() {
   type="button"
   onClick={markAsReviewed}
   disabled={
-    disabled ||
-    isGenerating ||
+    isBusy ||
     !minutes.trim() ||
     sourceChanged ||
     isReviewed
@@ -517,6 +531,7 @@ function downloadMinutes() {
   minutes={minutes}
   minutesLanguage={minutesLanguage}
   recordingRevision={recordingRevision}
+  reportBlocked={setRecapBlocked}
   disabled={isBusy || sourceChanged}
 />
     </section>
