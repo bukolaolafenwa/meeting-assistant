@@ -1,21 +1,55 @@
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { Meeting } from "../types/meeting";
+import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
+
 
 type MeetingFormProps = {
   onCreateMeeting: (
     meeting: Omit<Meeting, "id">,
   ) => Promise<void>;
+  initialValues?: Omit<Meeting, "id">;
+  onCancel?: () => void;
 };
 
-function MeetingForm({ onCreateMeeting }: MeetingFormProps) {
-  const [title, setTitle] = useState("");
-  const [date, setDate] = useState("");
-  const [attendees, setAttendees] = useState("");
-  const [agenda, setAgenda] = useState("");
+function MeetingForm({
+  onCreateMeeting,
+  initialValues,
+  onCancel,
+}: MeetingFormProps) {
+  const [title, setTitle] = useState(initialValues?.title ?? "");
+  const [date, setDate] = useState(initialValues?.date ?? "");
+  const [attendees, setAttendees] = useState(
+    initialValues?.attendees ?? "",
+  );
+  const [agenda, setAgenda] = useState(initialValues?.agenda ?? "");
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
   const savingRef = useRef(false);
+
+
+  const isEditing = initialValues !== undefined;
+
+const hasChanges =
+  title !== (initialValues?.title ?? "") ||
+  date !== (initialValues?.date ?? "") ||
+  attendees !== (initialValues?.attendees ?? "") ||
+  agenda !== (initialValues?.agenda ?? "");
+
+useUnsavedChanges(hasChanges || isSaving);
+
+function handleCancel() {
+  if (isSaving || savingRef.current) return;
+
+  if (
+    hasChanges &&
+    !window.confirm("Discard your changes to meeting details?")
+  ) {
+    return;
+  }
+
+  onCancel?.();
+}
 
   async function handleSubmit(
   event: FormEvent<HTMLFormElement>,
@@ -58,7 +92,7 @@ function MeetingForm({ onCreateMeeting }: MeetingFormProps) {
       className="mt-8 rounded-2xl bg-white p-6 shadow-sm sm:p-8"
     >
       <h2 className="text-xl font-semibold text-slate-900">
-        Create a meeting
+        {isEditing ? "Edit meeting details" : "Create a meeting"}
       </h2>
 
       <form onSubmit={handleSubmit} className="mt-6 space-y-5">
@@ -71,6 +105,8 @@ function MeetingForm({ onCreateMeeting }: MeetingFormProps) {
             id="title"
             type="text"
             value={title}
+            maxLength={200}
+            disabled={isSaving}
             onChange={(event) => setTitle(event.target.value)}
             placeholder="e.g. Weekly team meeting"
             required
@@ -87,6 +123,7 @@ function MeetingForm({ onCreateMeeting }: MeetingFormProps) {
             id="date"
             type="date"
             value={date}
+            disabled={isSaving}
             onChange={(event) => setDate(event.target.value)}
             required
             className={inputClasses}
@@ -104,6 +141,8 @@ function MeetingForm({ onCreateMeeting }: MeetingFormProps) {
           <textarea
             id="attendees"
             value={attendees}
+            maxLength={5000}
+            disabled={isSaving}
             onChange={(event) => setAttendees(event.target.value)}
             placeholder="Enter attendees’ names"
             rows={2}
@@ -119,6 +158,8 @@ function MeetingForm({ onCreateMeeting }: MeetingFormProps) {
           <textarea
             id="agenda"
             value={agenda}
+            maxLength={10000} 
+            disabled={isSaving}
             onChange={(event) => setAgenda(event.target.value)}
             placeholder="What will be discussed?"
             rows={4}
@@ -137,8 +178,23 @@ function MeetingForm({ onCreateMeeting }: MeetingFormProps) {
   disabled={isSaving}
   className="cursor-pointer rounded-lg bg-indigo-600 px-5 py-3 font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
 >
-  {isSaving ? "Saving meeting..." : "Create meeting"}
+  {isSaving
+  ? "Saving meeting..."
+  : isEditing
+    ? "Save changes"
+    : "Create meeting"}
 </button>
+
+{onCancel && (
+  <button
+    type="button"
+    onClick={handleCancel}
+    disabled={isSaving}
+    className="ml-3 cursor-pointer rounded-lg border border-slate-300 px-5 py-3 font-medium text-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+  >
+    Cancel
+  </button>
+)}
       </form>
     </section>
   );

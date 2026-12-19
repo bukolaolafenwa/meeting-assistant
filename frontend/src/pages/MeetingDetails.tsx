@@ -1,30 +1,38 @@
-import { useContext, useEffect } from "react";
+import { useContext, useEffect, useState } from "react";
 import type { Meeting } from "../types/meeting";
 import MeetingAudio from "../components/MeetingAudio";
+import MeetingForm from "../components/MeetingForm";
 import { UnsavedChangesContext } from "../hooks/useUnsavedChanges";
-
 
 type MeetingDetailsProps = {
   meeting: Meeting;
   onBack: () => void;
+  onUpdateMeeting: (
+    id: string,
+    details: Omit<Meeting, "id">,
+  ) => Promise<void>;
 };
 
 function MeetingDetails({
   meeting,
   onBack,
+  onUpdateMeeting,
 }: MeetingDetailsProps) {
-const registry = useContext(UnsavedChangesContext);
+  const registry = useContext(UnsavedChangesContext);
 
-if (!registry) {
-  throw new Error("MeetingDetails must be rendered inside AuthGate.");
-}
+  if (!registry) {
+    throw new Error("MeetingDetails must be rendered inside AuthGate.");
+  }
 
-const unsavedChanges = registry;
+  const unsavedChanges = registry;
+
+  const [isEditing, setIsEditing] = useState(false);
+  const [status, setStatus] = useState("");
 
   useEffect(() => {
     function handleBeforeUnload(event: BeforeUnloadEvent) {
       const needsWarning = Array.from(
-        unsavedChanges.values()
+        unsavedChanges.values(),
       ).some(Boolean);
 
       if (!needsWarning) return;
@@ -57,6 +65,39 @@ const unsavedChanges = registry;
     onBack();
   }
 
+  function startEditing() {
+    const needsWarning = Array.from(
+      unsavedChanges.values(),
+    ).some(Boolean);
+
+    if (needsWarning) {
+      window.alert(
+        "Save your changes and finish any recording or request before editing meeting details.",
+      );
+      return;
+    }
+
+    setStatus("");
+    setIsEditing(true);
+  }
+
+  async function saveDetails(details: Omit<Meeting, "id">) {
+    const changed =
+      details.title !== meeting.title ||
+      details.date !== meeting.date ||
+      details.attendees !== meeting.attendees ||
+      details.agenda !== meeting.agenda;
+
+    await onUpdateMeeting(meeting.id, details);
+
+    setIsEditing(false);
+    setStatus(
+      changed
+        ? "Meeting details updated. Check existing minutes against the new details before marking them as reviewed again."
+        : "Meeting details saved.",
+    );
+  }
+
   return (
     <>
       <button
@@ -81,28 +122,57 @@ const unsavedChanges = registry;
         </p>
       </header>
 
-      <section
-        aria-label="Meeting information"
-        className="mt-8 rounded-2xl bg-white p-6 shadow-sm"
-      >
-        <h2 className="text-lg font-semibold text-slate-900">
-          Attendees
-        </h2>
-
-        <p className="mt-2 whitespace-pre-wrap text-slate-600">
-          {meeting.attendees || "No attendees provided."}
+      {status && (
+        <p role="status" className="mt-4 text-sm text-emerald-800">
+          {status}
         </p>
+      )}
 
-        <h2 className="mt-6 text-lg font-semibold text-slate-900">
-          Agenda
-        </h2>
+      {isEditing ? (
+        <MeetingForm
+          initialValues={{
+            title: meeting.title,
+            date: meeting.date,
+            attendees: meeting.attendees,
+            agenda: meeting.agenda,
+          }}
+          onCreateMeeting={saveDetails}
+          onCancel={() => setIsEditing(false)}
+        />
+      ) : (
+        <>
+          <section
+            aria-label="Meeting information"
+            className="mt-8 rounded-2xl bg-white p-6 shadow-sm"
+          >
+            <h2 className="text-lg font-semibold text-slate-900">
+              Attendees
+            </h2>
 
-        <p className="mt-2 whitespace-pre-wrap text-slate-600">
-          {meeting.agenda || "No agenda provided."}
-        </p>
-      </section>
+            <p className="mt-2 whitespace-pre-wrap text-slate-600">
+              {meeting.attendees || "No attendees provided."}
+            </p>
 
-      <MeetingAudio key={meeting.id} meeting={meeting} />
+            <h2 className="mt-6 text-lg font-semibold text-slate-900">
+              Agenda
+            </h2>
+
+            <p className="mt-2 whitespace-pre-wrap text-slate-600">
+              {meeting.agenda || "No agenda provided."}
+            </p>
+
+            <button
+              type="button"
+              onClick={startEditing}
+              className="mt-5 cursor-pointer rounded-lg border border-indigo-600 px-5 py-3 font-medium text-indigo-600 hover:bg-indigo-50"
+            >
+              Edit meeting details
+            </button>
+          </section>
+
+          <MeetingAudio key={meeting.id} meeting={meeting} />
+        </>
+      )}
     </>
   );
 }

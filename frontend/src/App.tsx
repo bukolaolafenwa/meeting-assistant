@@ -141,6 +141,42 @@ function App() {
     setMeetings((previous) => [savedMeeting, ...previous]);
   }
 
+
+  async function handleUpdateMeeting(
+  id: string,
+  details: Omit<Meeting, "id">,
+): Promise<void> {
+  const response = await fetch(`${MEETINGS_URL}/${id}`, {
+    method: "PATCH",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(details),
+  });
+
+  const result = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      result.message || "Could not update meeting details.",
+    );
+  }
+
+  if (!isMeeting(result.meeting)) {
+    throw new Error("The server returned invalid meeting data.");
+  }
+
+  const updatedMeeting = result.meeting;
+
+  setMeetings((previous) =>
+    previous.map((meeting) =>
+      meeting.id === id ? updatedMeeting : meeting,
+    ),
+  );
+}
+
+
   function retryLoading() {
     setIsLoading(true);
     setLoadError("");
@@ -177,6 +213,7 @@ function App() {
             key={selectedMeeting.id}
             meeting={selectedMeeting}
             onBack={() => setSelectedMeetingId(null)}
+            onUpdateMeeting={handleUpdateMeeting}
           />
         ) : (
           <Dashboard

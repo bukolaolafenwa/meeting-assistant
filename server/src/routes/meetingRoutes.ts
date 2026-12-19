@@ -520,3 +520,98 @@ meetingRouter.put("/:meetingId/recap", async (req, res) => {
     });
   }
 });
+
+// Update meeting details belonging to the signed-in user.
+meetingRouter.patch("/:meetingId", async (req, res) => {
+  const { meetingId } = req.params;
+  const { title, date, attendees, agenda } = req.body ?? {};
+
+  if (!isValidObjectId(meetingId)) {
+    res.status(404).json({ message: "Meeting not found." });
+    return;
+  }
+
+  if (
+    typeof title !== "string" ||
+    !title.trim() ||
+    title.trim().length > 200 ||
+    typeof date !== "string" ||
+    !isCalendarDate(date) ||
+    typeof attendees !== "string" ||
+    attendees.length > 5000 ||
+    typeof agenda !== "string" ||
+    agenda.length > 10000
+  ) {
+    res.status(400).json({
+      message: "Provide a title, valid date, and details within the allowed lengths.",
+    });
+    return;
+  }
+
+  const details = {
+    title: title.trim(),
+    date,
+    attendees: attendees.trim(),
+    agenda: agenda.trim(),
+  };
+
+  try {
+    const existing = await Meeting.findOne({
+      _id: meetingId,
+      owner: res.locals.user.id,
+    }).select("title date attendees agenda");
+
+    if (!existing) {
+      res.status(404).json({ message: "Meeting not found." });
+      return;
+    }
+
+    const changed =
+      existing.title !== details.title ||
+      existing.date !== details.date ||
+      existing.attendees !== details.attendees ||
+      existing.agenda !== details.agenda;
+
+    if (!changed) {
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ meeting: toMeetingResponse(existing) });
+      return;
+    }
+
+    const updated = await Meeting.findOneAndUpdate(
+      {
+        _id: meetingId,
+        owner: res.locals.user.id,
+        title: existing.title,
+        date: existing.date,
+        attendees: existing.attendees,
+        agenda: existing.agenda,
+      },
+      {
+        $set: {
+          ...details,
+          minutesReviewedVersion: "",
+        },
+      },
+      {
+        new: true,
+        runValidators: true,
+      },
+    );
+
+    if (!updated) {
+      res.status(409).json({
+        message:
+          "Meeting details changed elsewhere. Reopen the meeting before editing again.",
+      });
+      return;
+    }
+
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ meeting: toMeetingResponse(updated) });
+  } catch {
+    res.status(500).json({
+      message: "Could not update meeting details.",
+    });
+  }
+});
