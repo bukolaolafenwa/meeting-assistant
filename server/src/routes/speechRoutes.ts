@@ -6,17 +6,23 @@ import { Meeting } from "../models/Meeting";
 export const speechRouter = Router();
 let retryAfter = 0;
 
-speechRouter.post("/:meetingId/recap", requireAuth, rateLimit({
+speechRouter.post("/:meetingId/:kind", requireAuth, rateLimit({
   windowMs: 60_000,
   limit: 5,
   keyGenerator: (_req, res) => res.locals.user.id,
 }), async (req, res) => {
   res.set("Cache-Control", "private, no-store");
   const useDevice = () => res.status(503).json({ fallback: "device" });
-  const { meetingId } = req.params;
+  const { meetingId, kind } = req.params;
+  if (kind !== "minutes" && kind !== "recap") {
+    res.sendStatus(404);
+    return;
+  }
+  // Reject oversized requests before database access or provider billing.
+  const limit = kind === "minutes" ? 2000 : 1000;
   const text = req.body?.text;
   if (typeof meetingId !== "string" || !/^[a-f\d]{24}$/i.test(meetingId) || typeof text !== "string" ||
-      !text.trim() || text.length > 1000) {
+      !text.trim() || text.length > limit) {
     res.sendStatus(400);
     return;
   }
@@ -29,12 +35,18 @@ speechRouter.post("/:meetingId/recap", requireAuth, rateLimit({
   try {
     const meeting = await Meeting.findOne({
       _id: meetingId, owner: res.locals.user.id,
-    }).select("recapText recapLanguage").lean();
+    }).select(kind === "minutes"
+      ? "minutes minutesLanguage minutesSourceTranscript transcript"
+      : "recapText recapLanguage").lean();
     if (!meeting) {
       res.sendStatus(404);
       return;
     }
-    if (meeting.recapText !== text || meeting.recapLanguage !== req.body.language) {
+    const current = kind === "minutes"
+      ? meeting.minutes === text && meeting.minutesLanguage === req.body.language &&
+        (meeting.minutesSourceTranscript ?? "") === (meeting.transcript ?? "")
+      : meeting.recapText === text && meeting.recapLanguage === req.body.language;
+    if (!current) {
       res.sendStatus(409);
       return;
     }
@@ -45,7 +57,7 @@ speechRouter.post("/:meetingId/recap", requireAuth, rateLimit({
       method: "POST",
       headers: { "xi-api-key": key, "Content-Type": "application/json", Accept: "audio/mpeg" },
       body: JSON.stringify({ model_id: "eleven_multilingual_v2", text }),
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(kind === "minutes" ? 30_000 : 12_000),
     });
     if (!response.ok) {
       const reason = await response.text();

@@ -428,11 +428,13 @@ function downloadMinutes() {
           />
 
         <MinutesReader
-  key={`${minutesLanguage}:${minutes}`}
-  text={minutes}
-  minutesLanguage={minutesLanguage}
-  disabled={disabled || isGenerating}
-/>
+          key={`${meetingId}:${minutesLanguage}:${minutes}`}
+          minutesMeetingId={meetingId}
+          savedAndCurrent={!sourceChanged && currentMinutesSnapshot === savedMinutesSnapshot}
+          text={minutes}
+          minutesLanguage={minutesLanguage}
+          disabled={isBusy}
+        />
 
           <button
             type="button"

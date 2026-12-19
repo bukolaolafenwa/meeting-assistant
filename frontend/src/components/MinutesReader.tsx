@@ -5,6 +5,8 @@ type Props = {
   minutesLanguage: string;
   disabled: boolean;
   recapMeetingId?: string;
+  minutesMeetingId?: string;
+  savedAndCurrent?: boolean;
 };
 const codes: Record<string, string> = {
   English: "en-GB", French: "fr-FR", Spanish: "es-ES",
@@ -13,7 +15,9 @@ const codes: Record<string, string> = {
 const api = (import.meta.env.VITE_API_URL ?? "http://localhost:5001").replace(/\/+$/, "");
 let stopActive: (() => void) | undefined;
 
-export default function MinutesReader({ text, minutesLanguage, disabled, recapMeetingId }: Props) {
+export default function MinutesReader({
+  text, minutesLanguage, disabled, recapMeetingId, minutesMeetingId, savedAndCurrent,
+}: Props) {
   const [mode, setMode] = useState("device");
   const [language, setLanguage] = useState(minutesLanguage);
   const [state, setState] = useState<"idle" | "loading" | "playing" | "paused">("idle");
@@ -24,7 +28,11 @@ export default function MinutesReader({ text, minutesLanguage, disabled, recapMe
   const session = useRef<AbortController | null>(null);
   const cache = useRef("");
   const busy = state !== "idle";
-  const eligible = Boolean(recapMeetingId && text.length <= 1000 && language === minutesLanguage);
+  const kind = minutesMeetingId ? "minutes" : "recap";
+  const meetingId = minutesMeetingId ?? recapMeetingId;
+  const limit = kind === "minutes" ? 2000 : 1000;
+  const eligible = Boolean(meetingId && text.length <= limit && language === minutesLanguage &&
+    (kind === "recap" || savedAndCurrent));
 
   function clearPlayer() {
     const audio = player.current;
@@ -107,14 +115,14 @@ export default function MinutesReader({ text, minutesLanguage, disabled, recapMe
 
     if (deviceOnly || mode !== "auto" || !eligible) return device(false);
     setState("loading");
-    setMessage("Preparing recap audio…");
+    setMessage("Preparing " + kind + " audio…");
     try {
       if (!cache.current) {
-        const response = await fetch(api + "/api/speech/" + recapMeetingId + "/recap", {
+        const response = await fetch(api + "/api/speech/" + meetingId + "/" + kind, {
           method: "POST", credentials: "include",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text, language: minutesLanguage }),
-          signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(kind === "minutes" ? 35_000 : 15_000)]),
         });
         if (!response.ok || !response.headers.get("content-type")?.startsWith("audio/mpeg")) {
           return device(true);
@@ -185,10 +193,19 @@ export default function MinutesReader({ text, minutesLanguage, disabled, recapMe
           </select>
         </label>}
       </div>
+      {kind === "minutes" && (
+        <p className="mt-3 text-sm font-medium text-slate-700">
+          {text.length.toLocaleString("en-US")} characters · ElevenLabs limit {limit.toLocaleString("en-US")}
+        </p>
+      )}
       <p className="mt-2 text-sm text-slate-600">
-        {eligible && mode === "auto"
-          ? "Listen sends saved recap text to ElevenLabs when configured. Device speech takes over if unavailable."
-          : "Uses browser speech. Voice language does not translate the text."}
+        {text.length > limit
+          ? "Above the AI limit. Listen reads all the text using your device without using ElevenLabs credits."
+          : kind === "minutes" && !savedAndCurrent
+            ? "Save current minutes to enable Automatic. Device playback is available now."
+            : eligible && mode === "auto"
+              ? "Listen sends the saved " + kind + " to ElevenLabs and may use credits. Device speech takes over if unavailable."
+              : "Uses browser speech. Voice language does not translate the text."}
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <button type="button" className={button} disabled={busy || disabled || !text.trim()}
@@ -200,7 +217,7 @@ export default function MinutesReader({ text, minutesLanguage, disabled, recapMe
         {eligible && mode === "auto" && !busy &&
           <button type="button" className={button} disabled={disabled}
             onClick={() => void listen(true)}>Use device now</button>}
-        {download && eligible && <a href={download} download="meeting-recap.mp3"
+        {download && eligible && <a href={download} download={`meeting-${kind}.mp3`}
           className="text-indigo-700 underline">Download MP3</a>}
       </div>
       <p role="status" className="mt-2 text-sm">{message}</p>
