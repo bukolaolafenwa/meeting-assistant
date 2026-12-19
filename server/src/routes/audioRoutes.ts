@@ -1,3 +1,4 @@
+import { revisionFilter } from "../services/recording";
 import { Router } from "express";
 import type { RequestHandler } from "express";
 import { isValidObjectId } from "mongoose";
@@ -80,7 +81,7 @@ audioRouter.get("/:meetingId", requireOwnedMeeting, async (req, res) => {
     const meeting = await Meeting.findOne({
       _id: req.params.meetingId,
       owner: res.locals.user.id,
-    }).select("audio");
+    }).select("audio recordingRevision");
 
     if (!meeting) {
       res.status(404).json({ message: "Meeting not found." });
@@ -88,6 +89,7 @@ audioRouter.get("/:meetingId", requireOwnedMeeting, async (req, res) => {
     }
 
     res.json({
+      recordingRevision: meeting.recordingRevision,
       audio: meeting.audio
         ? {
             originalName: meeting.audio.originalName,
@@ -112,7 +114,7 @@ audioRouter.get(
       const meeting = await Meeting.findOne({
         _id: req.params.meetingId,
         owner: res.locals.user.id,
-      }).select("audio");
+      }).select("audio recordingRevision");
 
       if (!meeting) {
         res.status(404).json({ message: "Meeting not found." });
@@ -124,6 +126,10 @@ audioRouter.get(
         return;
       }
 
+      if (String(meeting.recordingRevision) !== req.query.revision) {
+        res.status(409).json({ message: "Recording changed. Reload this meeting." });
+        return;
+      }
       res.setHeader("Content-Type", meeting.audio.mimeType);
       res.setHeader("X-Content-Type-Options", "nosniff");
 
@@ -174,14 +180,24 @@ audioRouter.put(
     let saved = false;
 
     try {
+      const revision = Number(req.get("X-Recording-Revision"));
+      const match = revisionFilter(revision);
+      if (!match) {
+        res.status(400).json({ message: "Recording revision required." });
+        return;
+      }
       // Return the previous document so its old file can be removed.
       const previous = await Meeting.findOneAndUpdate(
         {
           _id: req.params.meetingId,
           owner: res.locals.user.id,
+          ...match,
         },
         {
+          $inc: { recordingRevision: 1 },
           $set: {
+            minutesReviewedVersion: "",
+            segments: [],
             audio: {
               filename: file.filename,
               originalName: file.originalname,
@@ -197,7 +213,7 @@ audioRouter.put(
       ).select("audio");
 
       if (!previous) {
-        res.status(404).json({ message: "Meeting not found." });
+        res.status(409).json({ message: "Recording changed. Reload this meeting." });
         return;
       }
 
@@ -212,6 +228,7 @@ audioRouter.put(
       }
 
       res.json({
+        recordingRevision: revision + 1,
         message: "Recording saved to your account.",
       });
     } catch {

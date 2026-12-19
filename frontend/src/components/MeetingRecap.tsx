@@ -1,3 +1,4 @@
+import { API_URL } from "../api";
 import { useEffect, useRef, useState } from "react";
 import MinutesReader from "./MinutesReader";
 import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
@@ -6,6 +7,7 @@ type MeetingRecapProps = {
   meetingId: string;
   minutes: string;
   minutesLanguage: string;
+  recordingRevision: number;
   disabled: boolean;
 };
 
@@ -42,8 +44,10 @@ function MeetingRecap({
   meetingId,
   minutes,
   minutesLanguage,
+  recordingRevision,
   disabled,
 }: MeetingRecapProps) {
+  const [origin, setOrigin] = useState(0);
   const [draft, setDraft] = useState<SavedRecap>({
     text: "",
     sourceMinutes: "",
@@ -82,7 +86,7 @@ useUnsavedChanges(
 
   const sourceChanged =
     draft.text !== "" &&
-    (draft.sourceMinutes !== minutes ||
+    (origin !== recordingRevision || draft.sourceMinutes !== minutes ||
       draft.language !== minutesLanguage);
 
   useEffect(() => {
@@ -91,7 +95,7 @@ useUnsavedChanges(
     async function restoreRecap() {
       try {
         const response = await fetch(
-          `http://localhost:5001/api/meetings/${meetingId}/recap`,
+          `${API_URL}/api/meetings/${meetingId}/recap`,
           {
             credentials: "include",
             cache: "no-store",
@@ -113,6 +117,7 @@ useUnsavedChanges(
 
         if (controller.signal.aborted) return;
 
+        setOrigin(result.recapRevision);
         setDraft(result.recap);
         setSavedRecapSnapshot(
   JSON.stringify({
@@ -167,7 +172,7 @@ useUnsavedChanges(
 
     try {
       const response = await fetch(
-        "http://localhost:5001/api/minutes/recap",
+        `${API_URL}/api/minutes/recap`,
         {
           method: "POST",
           credentials: "include",
@@ -196,6 +201,7 @@ useUnsavedChanges(
         throw new Error("The server returned an invalid recap.");
       }
 
+      setOrigin(recordingRevision);
       setDraft({
         text: result.recap.trim(),
         sourceMinutes: source,
@@ -225,14 +231,14 @@ useUnsavedChanges(
 
     try {
       const response = await fetch(
-        `http://localhost:5001/api/meetings/${meetingId}/recap`,
+        `${API_URL}/api/meetings/${meetingId}/recap`,
         {
           method: "PUT",
           credentials: "include",
           headers: {
             "Content-Type": "application/json",
           },
-          body: JSON.stringify(draft),
+          body: JSON.stringify({ ...draft, recordingRevision }),
         },
       );
 
@@ -285,7 +291,7 @@ useUnsavedChanges(
 
       {sourceChanged && (
         <p role="status" className="mt-4 text-sm text-amber-800">
-          The minutes or their language have changed since this recap
+          The recording, minutes or language changed since this recap
           was generated. Review it or generate a new recap.
         </p>
       )}
@@ -317,7 +323,7 @@ useUnsavedChanges(
           <button
             type="button"
             onClick={saveRecap}
-            disabled={isBusy}
+            disabled={isBusy || origin !== recordingRevision}
             className="mt-4 cursor-pointer rounded-lg bg-emerald-700 px-5 py-3 font-medium text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isSaving ? "Saving recap..." : "Save recap"}

@@ -1,3 +1,6 @@
+import { API_URL } from "../api";
+import RecordingMonitor from "./RecordingMonitor";
+import TranscriptTimeline, { type Segment } from "./TranscriptTimeline";
 import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import MeetingMinutes from "./MeetingMinutes";
@@ -40,11 +43,24 @@ function MeetingAudio({ meeting }: MeetingAudioProps) {
   const audioUrlRef = useRef("");
   const mountedRef = useRef(false);
 
+  const player = useRef<HTMLAudioElement>(null);
+  const [revision, setRevision] = useState(0);
+  const [sourceRevision, setSourceRevision] = useState(0);
+  const [segments, setSegments] = useState<Segment[]>([]);
+  const [freshTranscript, setFreshTranscript] = useState(false);
+  const [liveStream, setLiveStream] = useState<MediaStream | null>(null);
+  const [bytes, setBytes] = useState(0);
+  const timing = useRef({ accumulated: 0, started: 0 });
+  function elapsed() {
+    const { accumulated, started } = timing.current;
+    return accumulated + (started ? performance.now() - started : 0);
+  }
+  const [paused, setPaused] = useState(false);
   const [hasUnsavedAudio, setHasUnsavedAudio] = useState(false);
   const [savedTranscript, setSavedTranscript] = useState("");
 
   useUnsavedChanges(
-    hasUnsavedAudio ||
+    hasUnsavedAudio || freshTranscript ||
     transcript !== savedTranscript ||
     isStarting ||
     isRecording ||
@@ -96,7 +112,7 @@ useEffect(() => {
   async function restoreAudio() {
     try {
       const response = await fetch(
-        `http://localhost:5001/api/audio/${meetingId}`,
+        `${API_URL}/api/audio/${meetingId}`,
         {
           credentials: "include",
           cache: "no-store",
@@ -112,6 +128,8 @@ useEffect(() => {
         );
       }
 
+      if (controller.signal.aborted) return;
+      setRevision(result.recordingRevision);
       if (result.audio === null) return;
 
       const audio = result.audio;
@@ -126,7 +144,7 @@ useEffect(() => {
       }
 
       const fileResponse = await fetch(
-        `http://localhost:5001/api/audio/${meetingId}/file`,
+        `${API_URL}/api/audio/${meetingId}/file?revision=${result.recordingRevision}`,
         {
           credentials: "include",
           cache: "no-store",
@@ -152,7 +170,7 @@ useEffect(() => {
       audioUrlRef.current = url;
 
       setAudioFile(file);
-      setHasUnsavedAudio(true);
+      setHasUnsavedAudio(false);
       setAudioUrl(url);
       setHasSavedAudio(true);
       setAudioLoadError("");
@@ -185,7 +203,7 @@ useEffect(() => {
   async function restoreTranscript() {
     try {
       const response = await fetch(
-        `http://localhost:5001/api/meetings/${meetingId}/transcript`,
+        `${API_URL}/api/meetings/${meetingId}/transcript`,
         {
           credentials: "include",
           cache: "no-store",
@@ -207,6 +225,8 @@ useEffect(() => {
 
       if (controller.signal.aborted) return;
 
+      setSourceRevision(result.transcriptRevision);
+      setSegments(result.segments ?? []);
       setTranscript(result.transcript);
       setSavedTranscript(result.transcript);
       setTranscriptStatus(
@@ -246,6 +266,9 @@ useEffect(() => {
 
   audioUrlRef.current = url;
   setAudioFile(file);
+  setHasUnsavedAudio(true);
+  setFreshTranscript(false);
+  setSegments([]);
   setAudioUrl(url);
   setError("");
   setUploadStatus("");
@@ -266,6 +289,7 @@ useEffect(() => {
       return;
     }
 
+    if (hasUnsavedAudio && !window.confirm("Discard the unsaved recording and select this file?")) return;
     selectAudio(file);
   }
 
@@ -282,6 +306,8 @@ useEffect(() => {
       return;
     }
 
+    if (hasUnsavedAudio && !window.confirm("A new recording will replace the unsaved audio. Continue?")) return;
+    player.current?.pause();
     setIsStarting(true);
 
     try {
@@ -296,7 +322,13 @@ useEffect(() => {
 
       streamRef.current = stream;
 
-      const recorder = new MediaRecorder(stream);
+      // Ask for a speech-friendly bitrate. The browser may choose a different rate.
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(stream, { audioBitsPerSecond: 48000 });
+      } catch {
+        recorder = new MediaRecorder(stream);
+      }
       const chunks: Blob[] = [];
       let failed = false;
 
@@ -305,6 +337,7 @@ useEffect(() => {
       recorder.ondataavailable = (event) => {
         if (event.data.size > 0) {
           chunks.push(event.data);
+          if (mountedRef.current) setBytes(previous => previous + event.data.size);
         }
       };
 
@@ -313,6 +346,7 @@ useEffect(() => {
         stopMicrophone();
 
         if (mountedRef.current) {
+          setLiveStream(null);
           setIsRecording(false);
           setError("Recording failed. Please try again.");
         }
@@ -324,6 +358,7 @@ useEffect(() => {
 
         if (!mountedRef.current || failed) return;
 
+        setLiveStream(null);
         setIsRecording(false);
 
         const mimeType =
@@ -351,7 +386,11 @@ useEffect(() => {
         selectAudio(file);
       };
 
+      setPaused(false);
+      setBytes(0);
       recorder.start(1000);
+      timing.current = { accumulated: 0, started: performance.now() };
+      setLiveStream(stream);
       setIsRecording(true);
     } catch {
       stopMicrophone();
@@ -393,7 +432,7 @@ useEffect(() => {
   if (
     hasSavedAudio &&
     !window.confirm(
-      "Replace this meeting's saved recording? Its transcript and minutes will remain unchanged.",
+      "Replace this meeting's saved recording? Previous text will remain available for review. The old audio will be deleted and minutes will need approval again.",
     )
   ) {
     return;
@@ -409,9 +448,10 @@ useEffect(() => {
 
   try {
     const response = await fetch(
-      `http://localhost:5001/api/audio/${meetingId}`,
+      `${API_URL}/api/audio/${meetingId}`,
       {
         method: "PUT",
+        headers: { "X-Recording-Revision": String(revision) },
         credentials: "include",
         body: formData,
       },
@@ -424,6 +464,7 @@ useEffect(() => {
     }
 
     if (mountedRef.current) {
+      setRevision(result.recordingRevision);
       setHasSavedAudio(true);
       setHasUnsavedAudio(false);
       setSaveStatus("Recording saved to your account.");
@@ -454,6 +495,7 @@ useEffect(() => {
       return;
     }
 
+    if (transcript.trim() && !window.confirm("Replace the text in the transcript editor? Unsaved edits will be lost.")) return;
     setIsTranscribing(true);
     setError("");
 
@@ -462,7 +504,7 @@ useEffect(() => {
 
     try {
       const response = await fetch(
-        "http://localhost:5001/api/audio/transcribe",
+        `${API_URL}/api/audio/transcribe`,
         {
           method: "POST",
           credentials: "include",
@@ -481,8 +523,12 @@ useEffect(() => {
       }
 
       if (mountedRef.current) {
+        setSegments(result.segments ?? []);
+        setFreshTranscript(true);
         setTranscript(result.transcript.trim());
-        setTranscriptStatus("Transcript ready. Review and save it.");
+        setTranscriptStatus(result.segments?.length
+          ? "Timeline ready. Save the transcript to keep the timestamps."
+          : "Transcript ready without timestamps. Review and save it.");
       }
     } catch (error) {
       if (mountedRef.current) {
@@ -503,6 +549,8 @@ useEffect(() => {
  async function saveTranscript() {
   if (isBusy || transcriptRequestRef.current) return;
 
+  if (revision !== sourceRevision && !freshTranscript &&
+      !window.confirm("Have you verified this transcript against the current recording? Saving links them together.")) return;
   transcriptRequestRef.current = true;
   setIsSavingTranscript(true);
   setTranscriptStatus("");
@@ -512,7 +560,7 @@ useEffect(() => {
 
   try {
     const response = await fetch(
-      `http://localhost:5001/api/meetings/${meetingId}/transcript`,
+      `${API_URL}/api/meetings/${meetingId}/transcript`,
       {
         method: "PUT",
         credentials: "include",
@@ -520,6 +568,8 @@ useEffect(() => {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
+          recordingRevision: revision,
+          segments,
           transcript: textToSave,
         }),
       },
@@ -534,6 +584,8 @@ useEffect(() => {
     }
 
     if (mountedRef.current) {
+      setSourceRevision(revision);
+      setFreshTranscript(false);
       setSavedTranscript(textToSave);
       setTranscriptStatus("Transcript saved to your account.");
     }
@@ -571,6 +623,26 @@ useEffect(() => {
       </p>
 
       <div className="mt-6">
+        {isRecording && liveStream && (
+          <RecordingMonitor stream={liveStream} paused={paused} bytes={bytes} elapsed={elapsed} />
+        )}
+        {isRecording && (
+          <button type="button" className={`${buttonClasses} mr-3 bg-slate-700`}
+            onClick={() => {
+              const recorder = recorderRef.current;
+              if (recorder?.state === "recording") {
+                recorder.pause();
+                timing.current = { accumulated: elapsed(), started: 0 };
+                setPaused(true);
+              } else if (recorder?.state === "paused") {
+                recorder.resume();
+                timing.current.started = performance.now();
+                setPaused(false);
+              }
+            }}>
+            {paused ? "Resume recording" : "Pause recording"}
+          </button>
+        )}
         {isRecording ? (
           <button
             type="button"
@@ -592,7 +664,7 @@ useEffect(() => {
 
         <p role="status" className="mt-3 text-sm text-slate-600">
           {isRecording
-            ? "Recording in progress. Keep this screen open."
+            ? paused ? "Recording paused. Keep this screen open." : "Recording in progress. Keep this screen open."
             : "Recording is stopped."}
         </p>
       </div>
@@ -682,8 +754,10 @@ useEffect(() => {
           </p>
 
           <audio
+            ref={player}
             key={audioUrl}
-            controls
+            controls={!isRecording && !isStarting}
+            preload="auto"
             src={audioUrl}
             aria-label="Meeting recording playback"
             className="mt-4 w-full"
@@ -718,7 +792,7 @@ useEffect(() => {
             <button
               type="button"
               onClick={uploadAudio}
-              disabled={isBusy}
+              disabled={isBusy || !hasUnsavedAudio}
               className={`${buttonClasses} bg-indigo-600 hover:bg-indigo-700 cursor-pointer`}
             >
               {isUploading ? "Saving recording..." : "Save recording"}
@@ -731,6 +805,20 @@ useEffect(() => {
         </div>
       )}
 
+      {!isRecording && !isStarting && segments.length > 0 && audioUrl && (freshTranscript || revision === sourceRevision) && (
+        <TranscriptTimeline key={audioUrl} player={player} segments={segments} />
+      )}
+      {audioUrl && transcript && !segments.length && !hasUnsavedAudio && !isBusy && (
+        <p className="mt-4 text-sm text-slate-600">
+          No timestamps saved. Copy any edits before transcribing again to generate a timeline.
+        </p>
+      )}
+      {!isBusy && (hasUnsavedAudio || sourceRevision !== revision || freshTranscript) && (
+        <p role="status" className="mt-4 rounded-lg bg-amber-50 p-4 text-amber-900">
+          {hasUnsavedAudio ? "Save the recording before saving its transcript." :
+            "Transcribe or check the current recording, then save the transcript. Previous minutes and recaps need review."}
+        </p>
+      )}
       {(transcript !== "" || transcriptStatus !== "") && (
         <div className="mt-8 border-t border-slate-200 pt-6">
           <label
@@ -759,7 +847,7 @@ useEffect(() => {
           <button
             type="button"
             onClick={saveTranscript}
-            disabled={isBusy}
+            disabled={isBusy || hasUnsavedAudio}
             className={`${buttonClasses} mt-4 bg-indigo-600 hover:bg-indigo-700 cursor-pointer`}
           >
             {isSavingTranscript ? "Saving transcript..." : "Save transcript"}
@@ -776,7 +864,8 @@ useEffect(() => {
         key={meetingId}
         meeting={meeting}
         transcript={transcript}
-        disabled={isBusy}
+        recordingRevision={revision}
+        disabled={isBusy || hasUnsavedAudio || sourceRevision !== revision || freshTranscript}
 />
     </section>
   );

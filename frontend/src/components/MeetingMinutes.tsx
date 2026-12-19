@@ -1,3 +1,4 @@
+import { API_URL } from "../api";
 import { useEffect, useRef, useState } from "react";
 import type { Meeting } from "../types/meeting";
 import MinutesReader from "./MinutesReader";
@@ -8,17 +9,20 @@ import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
 type MeetingMinutesProps = {
   meeting: Meeting;
   transcript: string;
+  recordingRevision: number;
   disabled: boolean;
 };
 
 function MeetingMinutes({
   meeting,
   transcript,
+  recordingRevision,
   disabled,
 }: MeetingMinutesProps) {
   const meetingId = meeting.id;
 
- const [minutes, setMinutes] = useState("");
+  const [origin, setOrigin] = useState(0);
+  const [minutes, setMinutes] = useState("");
 const [sourceTranscript, setSourceTranscript] = useState("");
 const [reviewedVersion, setReviewedVersion] = useState("");
 const [outputLanguage, setOutputLanguage] = useState("English");
@@ -71,7 +75,7 @@ useEffect(() => {
   async function restoreMinutes() {
     try {
       const response = await fetch(
-        `http://localhost:5001/api/meetings/${meetingId}/minutes`,
+        `${API_URL}/api/meetings/${meetingId}/minutes`,
         {
           credentials: "include",
           cache: "no-store",
@@ -107,6 +111,7 @@ useEffect(() => {
 
       if (controller.signal.aborted) return;
 
+      setOrigin(result.minutesRevision);
       setMinutes(result.minutes);
       setSourceTranscript(result.sourceTranscript);
       setMinutesLanguage(result.minutesLanguage);
@@ -144,7 +149,7 @@ useEffect(() => {
 
 
   const sourceChanged =
-    minutes !== "" && sourceTranscript !== transcript;
+    minutes !== "" && (origin !== recordingRevision || sourceTranscript !== transcript);
 
   const isReviewed =
   minutes.trim() !== "" &&
@@ -178,7 +183,7 @@ useEffect(() => {
 
     try {
       const response = await fetch(
-        "http://localhost:5001/api/minutes/generate",
+        `${API_URL}/api/minutes/generate`,
         {
           method: "POST",
           credentials: "include",
@@ -211,6 +216,7 @@ useEffect(() => {
       }
 
       setMinutes(result.minutes);
+      setOrigin(recordingRevision);
       setReviewedVersion("");
       setMinutesLanguage(language);
       setSourceTranscript(source);
@@ -228,7 +234,7 @@ useEffect(() => {
   }
 
 async function persistMinutes(markReviewed: boolean) {
-  if (isBusy || requestRef.current) return;
+  if (isBusy || origin !== recordingRevision || requestRef.current) return;
 
   if (markReviewed && (!minutes.trim() || sourceChanged)) return;
 
@@ -239,7 +245,7 @@ async function persistMinutes(markReviewed: boolean) {
 
   try {
     const response = await fetch(
-      `http://localhost:5001/api/meetings/${meetingId}/minutes`,
+      `${API_URL}/api/meetings/${meetingId}/minutes`,
       {
         method: "PUT",
         credentials: "include",
@@ -250,6 +256,7 @@ async function persistMinutes(markReviewed: boolean) {
           minutes,
           sourceTranscript,
           minutesLanguage,
+          recordingRevision,
           markReviewed,
         }),
       },
@@ -401,8 +408,7 @@ function downloadMinutes() {
 
       {sourceChanged && (
         <p role="status" className="mt-4 text-sm text-amber-800">
-          The transcript differs from the one used for these minutes.
-          Review the draft or generate it again.
+          The recording or transcript changed. Generate new minutes before approval.
         </p>
       )}
 
@@ -439,7 +445,7 @@ function downloadMinutes() {
           <button
             type="button"
             onClick={saveMinutes}
-            disabled={disabled || isGenerating}
+            disabled={disabled || isGenerating || origin !== recordingRevision}
             className="mt-4 rounded-lg bg-indigo-600 px-5 py-3 font-medium text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
           >
             Save draft minutes
@@ -510,7 +516,8 @@ function downloadMinutes() {
   meetingId={meetingId}
   minutes={minutes}
   minutesLanguage={minutesLanguage}
-  disabled={isBusy}
+  recordingRevision={recordingRevision}
+  disabled={isBusy || sourceChanged}
 />
     </section>
   );

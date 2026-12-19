@@ -60,6 +60,14 @@ const meetingSchema = new Schema(
       default: null,
     },
 
+    recordingRevision: { type: Number, default: 0 },
+    transcriptRevision: { type: Number, default: 0 },
+    minutesRevision: { type: Number, default: 0 },
+    recapRevision: { type: Number, default: 0 },
+    segments: {
+      type: [new Schema({ start: Number, end: Number, text: String }, { _id: false })],
+      default: [],
+    },
     transcript: {
       type: String,
       default: "",

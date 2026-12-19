@@ -36,8 +36,8 @@ speechRouter.post("/:meetingId/:kind", requireAuth, rateLimit({
     const meeting = await Meeting.findOne({
       _id: meetingId, owner: res.locals.user.id,
     }).select(kind === "minutes"
-      ? "minutes minutesLanguage minutesSourceTranscript transcript"
-      : "recapText recapLanguage").lean();
+      ? "minutes minutesLanguage minutesSourceTranscript transcript recordingRevision minutesRevision"
+      : "recapText recapLanguage recordingRevision recapRevision").lean();
     if (!meeting) {
       res.sendStatus(404);
       return;
@@ -46,7 +46,8 @@ speechRouter.post("/:meetingId/:kind", requireAuth, rateLimit({
       ? meeting.minutes === text && meeting.minutesLanguage === req.body.language &&
         (meeting.minutesSourceTranscript ?? "") === (meeting.transcript ?? "")
       : meeting.recapText === text && meeting.recapLanguage === req.body.language;
-    if (!current) {
+    const sourceRevision = kind === "minutes" ? meeting.minutesRevision : meeting.recapRevision;
+    if (!current || (sourceRevision ?? 0) !== (meeting.recordingRevision ?? 0)) {
       res.sendStatus(409);
       return;
     }

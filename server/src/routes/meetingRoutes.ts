@@ -1,3 +1,4 @@
+import { revisionFilter, parseSegments } from "../services/recording";
 import { Router } from "express";
 import { isValidObjectId } from "mongoose";
 import { Meeting } from "../models/Meeting";
@@ -198,7 +199,7 @@ meetingRouter.get("/:meetingId/transcript", async (req, res) => {
     const meeting = await Meeting.findOne({
       _id: meetingId,
       owner: res.locals.user.id,
-    }).select("transcript");
+    }).select("transcript segments recordingRevision transcriptRevision");
 
     if (!meeting) {
       res.status(404).json({ message: "Meeting not found." });
@@ -208,6 +209,9 @@ meetingRouter.get("/:meetingId/transcript", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
 
     res.json({
+      recordingRevision: meeting.recordingRevision,
+      transcriptRevision: meeting.transcriptRevision,
+      segments: meeting.segments,
       transcript: meeting.transcript ?? "",
     });
   } catch {
@@ -237,14 +241,26 @@ meetingRouter.put("/:meetingId/transcript", async (req, res) => {
     return;
   }
 
+  const revision = req.body?.recordingRevision;
+  const match = revisionFilter(revision);
+  if (!match) {
+    res.status(400).json({ message: "Recording revision required." });
+    return;
+  }
+  const segments = parseSegments(req.body?.segments ?? []);
+  if (!segments) {
+    res.status(400).json({ message: "Invalid timestamped transcript." });
+    return;
+  }
   try {
     const meeting = await Meeting.findOneAndUpdate(
       {
         _id: meetingId,
         owner: res.locals.user.id,
+        ...match,
       },
       {
-        $set: { transcript },
+        $set: { transcript, segments, transcriptRevision: revision },
       },
       {
         new: true,
@@ -253,7 +269,7 @@ meetingRouter.put("/:meetingId/transcript", async (req, res) => {
     ).select("transcript");
 
     if (!meeting) {
-      res.status(404).json({ message: "Meeting not found." });
+      res.status(409).json({ message: "Recording changed. Reload this meeting." });
       return;
     }
 
@@ -284,7 +300,7 @@ meetingRouter.get("/:meetingId/minutes", async (req, res) => {
       _id: meetingId,
       owner: res.locals.user.id,
     }).select(
-      "minutes minutesSourceTranscript minutesLanguage minutesReviewedVersion",
+      "minutesRevision minutes minutesSourceTranscript minutesLanguage minutesReviewedVersion",
     );
 
     if (!meeting) {
@@ -295,6 +311,7 @@ meetingRouter.get("/:meetingId/minutes", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
 
     res.json({
+      minutesRevision: meeting.minutesRevision,
       minutes: meeting.minutes ?? "",
       sourceTranscript: meeting.minutesSourceTranscript ?? "",
       minutesLanguage: meeting.minutesLanguage ?? "English",
@@ -361,17 +378,26 @@ meetingRouter.put("/:meetingId/minutes", async (req, res) => {
       })
     : "";
 
+  const revision = req.body?.recordingRevision;
+  const match = revisionFilter(revision);
+  if (!match) {
+    res.status(400).json({ message: "Recording revision required." });
+    return;
+  }
   try {
     // When reviewing, the saved transcript must still match the source.
     const meeting = await Meeting.findOneAndUpdate(
       {
         _id: meetingId,
         owner: res.locals.user.id,
+        ...match,
+        ...(revision > 0 ? { transcriptRevision: revision } : {}),
         ...(markReviewed ? { transcript: sourceTranscript } : {}),
       },
       {
         $set: {
           minutes,
+          minutesRevision: revision,
           minutesSourceTranscript: sourceTranscript,
           minutesLanguage,
           minutesReviewedVersion: reviewedVersion,
@@ -396,7 +422,7 @@ meetingRouter.put("/:meetingId/minutes", async (req, res) => {
 
       res.status(409).json({
         message:
-          "The saved transcript differs from the source for these minutes. Save the current transcript and generate minutes again before marking them as reviewed.",
+          "The recording or transcript changed. Reload the meeting. Save the current transcript and generate minutes again before marking them as reviewed.",
       });
       return;
     }
@@ -430,7 +456,7 @@ meetingRouter.get("/:meetingId/recap", async (req, res) => {
     const meeting = await Meeting.findOne({
       _id: meetingId,
       owner: res.locals.user.id,
-    }).select("recapText recapSourceMinutes recapLanguage");
+    }).select("recapRevision recapText recapSourceMinutes recapLanguage");
 
     if (!meeting) {
       res.status(404).json({ message: "Meeting not found." });
@@ -440,6 +466,7 @@ meetingRouter.get("/:meetingId/recap", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
 
     res.json({
+      recapRevision: meeting.recapRevision,
       recap: {
         text: meeting.recapText ?? "",
         sourceMinutes: meeting.recapSourceMinutes ?? "",
@@ -485,14 +512,22 @@ meetingRouter.put("/:meetingId/recap", async (req, res) => {
     return;
   }
 
+  const revision = req.body?.recordingRevision;
+  const match = revisionFilter(revision);
+  if (!match) {
+    res.status(400).json({ message: "Recording revision required." });
+    return;
+  }
   try {
     const meeting = await Meeting.findOneAndUpdate(
       {
         _id: meetingId,
         owner: res.locals.user.id,
+        ...match,
       },
       {
         $set: {
+          recapRevision: revision,
           recapText: text,
           recapSourceMinutes: sourceMinutes,
           recapLanguage: language,
@@ -505,7 +540,7 @@ meetingRouter.put("/:meetingId/recap", async (req, res) => {
     ).select("_id");
 
     if (!meeting) {
-      res.status(404).json({ message: "Meeting not found." });
+      res.status(409).json({ message: "Recording changed. Reload this meeting." });
       return;
     }
 
