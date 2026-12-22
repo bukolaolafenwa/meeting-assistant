@@ -57,16 +57,20 @@ test("authenticated multipart upload and review reject stale tabs", async t => {
   const id = "123456789012345678901234";
   const doc = { recordingRevision: 1, transcriptRevision: 1, transcript: "hello", minutesReviewedVersion: "old" };
   t.mock.method(Meeting, "exists", async () => true);
-  t.mock.method(Meeting, "findOneAndUpdate", (query, update) => ({
+  t.mock.method(Meeting, "findOneAndUpdate", (query, update, options) => ({
     select() {
       if (query.owner !== "owner" || query._id !== id) return null;
       for (const key of ["recordingRevision","transcriptRevision","transcript"]) {
         if (key in query && query[key] !== doc[key]) return null;
       }
       const previous = { ...doc };
-      if (update.$inc) doc.recordingRevision += update.$inc.recordingRevision;
+      for (const [key, amount] of Object.entries(update.$inc ?? {})) {
+        const value = doc[key] ?? 0;
+        if (key in query && !(query[key]?.$in?.includes(value) ?? (query[key] === value))) return null;
+        doc[key] = value + amount;
+      }
       Object.assign(doc, update.$set);
-      return previous;
+      return options?.new ? doc : previous;
     },
   }));
   const body = new FormData();
@@ -92,4 +96,12 @@ test("authenticated multipart upload and review reject stale tabs", async t => {
   assert.equal(await save("transcript",{recordingRevision:2, transcript:"hello"}),200);
   assert.equal(await save("minutes", {...minutes,sourceTranscript:"old"}),409);
   assert.equal(await save("minutes",minutes),200);
+  assert.equal(doc.recordingRevision, 2);
+  assert.equal(doc.transcriptVersion, 1);
+  const edit = {recordingRevision:2, version:1, transcript:"Edited"};
+  assert.equal(await save("transcript",edit),200);
+  assert.equal(await save("transcript",{...edit,transcript:"Stale"}),409);
+  assert.equal(doc.transcript,"Edited");
+  assert.equal(await save("minutes",{...minutes, automatic:true, markReviewed:false}),409);
+  assert.equal(await save("transcript",{...edit,version:-1}),400);
 });

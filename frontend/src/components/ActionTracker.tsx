@@ -1,0 +1,186 @@
+import { renamedGroups, updateOwners } from "../ownerChanges";
+import type { Segment } from "./TranscriptTimeline";
+import { useEffect, useRef, useState } from "react";
+import { API_URL } from "../api";
+import { useAutosave } from "../hooks/useAutosave";
+import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
+import { suggestions, type Task } from "../actionSuggestions";
+
+type Item = Task & { id:string; status:string; due:string };
+const input = "w-full rounded-lg border border-slate-300 bg-white p-2 text-sm";
+const button = "rounded-lg border border-indigo-200 px-3 py-2 text-sm font-medium text-indigo-700 disabled:opacity-50";
+const normalize = (s:string) => s.trim().toLowerCase();
+export default function ActionTracker({meetingId,minutes,attendees,passages}:{
+  passages:Segment[];
+  meetingId:string; minutes:string; attendees:string;
+}) {
+  const url = API_URL + "/api/meetings/" + meetingId + "/actions";
+  const [items,setItems] = useState<Item[]>([]);
+  const previous = useRef(passages);
+  const [from,setFrom] = useState("");
+  const [to,setTo] = useState("");
+  const speakers = [...new Set(passages.map(row=>row.speaker?.trim() || "").filter(Boolean))];
+  const owners = [...new Set(items.map(row=>row.owner.trim()).filter(Boolean))];
+  const choices = [...new Set([...speakers,...(attendees || "").split(/[,;\n]/).map(s=>s.trim()).filter(Boolean)])];
+  const [saved,setSaved] = useState("[]");
+  const [ready,setReady] = useState(false);
+  const [error,setError] = useState("");
+  const [filter,setFilter] = useState("All");
+  const [saving,setSaving] = useState(false);
+  const version = useRef(0);
+  const lock = useRef(false);
+  const snapshot = JSON.stringify(items);
+  const dirty = snapshot !== saved;
+  const valid = items.every(row => row.task.trim());
+  const today = new Date();
+  const date = new Date(today.getTime()-today.getTimezoneOffset()*60000).toISOString().slice(0,10);
+  const late = (row:Item) => row.status !== "Done" && !!row.due && row.due < date;
+  useUnsavedChanges(dirty || saving);
+  useEffect(()=>{
+    const controller = new AbortController();
+    void (async()=>{
+      try {
+        const response = await fetch(url,{credentials:"include",signal:controller.signal,cache:"no-store"});
+        const data = await response.json();
+        if (!response.ok || !Array.isArray(data.items) || !Number.isSafeInteger(data.version)) throw Error();
+        if (controller.signal.aborted) return;
+        version.current=data.version;
+        setItems(data.items);
+        setSaved(JSON.stringify(data.items));
+        setReady(true);
+      } catch {
+        if (!controller.signal.aborted) setError("Could not load tasks. Reload before editing.");
+      }
+    })();
+    return ()=>controller.abort();
+  },[url]);
+  async function save(){
+    if (lock.current || !dirty || !valid || !ready) return;
+    lock.current=true;
+    setError("");
+    setSaving(true);
+    try {
+      const response = await fetch(url,{method:"PUT",credentials:"include",
+        headers:{"Content-Type":"application/json"},body:JSON.stringify({items,version:version.current})});
+      const data=await response.json();
+      if (!response.ok || data.version !== version.current+1) throw Error(data.message || "Task save failed.");
+      version.current=data.version;
+      setSaved(snapshot);
+      setError("");
+    } catch(e) { setError(e instanceof Error ? e.message : "Could not save tasks."); }
+    finally { lock.current=false; setSaving(false); }
+  }
+  useAutosave(snapshot,dirty,ready && valid && !saving && !error,save);
+  useEffect(()=>{
+    if (!ready || previous.current === passages) return;
+    const changes = renamedGroups(previous.current, passages);
+    previous.current = passages;
+    const agreed = new Map<string,string>();
+    for (const [oldName,newName] of changes) {
+      const count = items.filter(row=>row.owner.trim()===oldName).length;
+      if (count && window.confirm(
+        `Speaker saved as “${newName}”. Also change the owner of all ${count} tracked tasks assigned to “${oldName}”, including hidden or completed tasks? Cancel keeps the existing owners.`
+      )) agreed.set(oldName,newName);
+    }
+    if (agreed.size) setItems(current=>updateOwners(current,agreed));
+  },[ready,passages,items]);
+
+  function reassign(){
+    if (!owners.includes(from) || !speakers.includes(to) || from===to) return;
+    const count = items.filter(row=>row.owner.trim()===from).length;
+    if (!window.confirm(`Change all ${count} tracked tasks from “${from}” to “${to}”? This includes hidden and completed tasks.`)) return;
+    setItems(updateOwners(items,new Map([[from,to]])));
+    setFrom("");
+    setTo("");
+    setFilter("All");
+  }
+
+  function add(task:Task){
+    if(items.length>=150) return;
+    setFilter("All");
+    setItems([...items,{...task,id:crypto.randomUUID(),due:"",status:"Open"}]);
+  }
+  function change(id:string,patch:Partial<Item>){
+    setItems(items.map(item=>item.id===id ? {...item,...patch} : item));
+  }
+  const badge = saving
+    ? ["bg-blue-50 text-blue-800", "Saving tasks…"]
+    : error
+    ? ["bg-red-50 text-red-800", "Save failed"]
+    : !valid
+    ? ["bg-amber-50 text-amber-900", "Enter a task name or remove the empty task."]
+    : dirty
+    ? ["bg-amber-50 text-amber-900", "Unsaved changes"]
+    : ["bg-emerald-50 text-emerald-800", "✓ All changes saved"];
+  const proposed=suggestions(minutes).filter(task=>!items.some(row=>normalize(row.task)===normalize(task.task)));
+  return <section className="mt-8 border-t border-slate-200 pt-6">
+    <h2 className="text-xl font-semibold">Action items</h2>
+    <p className="my-2 text-sm text-slate-600">Tasks stay with this meeting when you process it again. Assignments do not send notifications.</p>
+    {error && <p role="alert" className="my-2 text-red-700">{error}</p>}
+    {!ready ? (!error && "Loading tasks…") : <>
+      {proposed.length>0 && <div className="my-4 rounded-xl bg-indigo-50 p-4">
+        <h3 className="font-semibold">Suggestions from saved minutes</h3>
+        <p className="text-sm">Check the owner and deadline before tracking each task.</p>
+        {proposed.map((row,i)=><div className="mt-3 flex flex-wrap items-center justify-between gap-2" key={i}>
+          <p className="min-w-0 break-words text-sm">{row.task} · {row.owner || "Unassigned"} · {row.deadline || "No deadline"}</p>
+          <button type="button" className={button} disabled={items.length>=150} onClick={()=>add(row)}>Track task</button>
+        </div>)}
+      </div>}
+      <div className="my-4 flex flex-wrap items-center gap-3">
+        <strong>{items.filter(row=>row.status==="Done").length} of {items.length} done · {items.filter(late).length} overdue</strong>
+        <select className={button} aria-label="Filter action items" value={filter} onChange={e=>setFilter(e.target.value)}>
+          {["All","Open","In progress","Done","Overdue"].map(v=><option key={v}>{v}</option>)}
+        </select>
+        <button type="button" disabled={items.length>=150} className={button} onClick={()=>add({task:"",owner:"",deadline:""})}>+ Add task</button>
+        <button type="button" className={button} disabled={!dirty || !valid || saving} onClick={save}>
+          {error && dirty ? "Retry save" : "Save tasks"}
+        </button>
+        <span role="status" aria-atomic="true"
+          className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-sm font-semibold ${badge[0]}`}>
+          {saving && <span aria-hidden="true" className="h-4 w-4 rounded-full border-2 border-current border-t-transparent motion-safe:animate-spin"/>}
+          {badge[1]}
+        </span>
+      </div>
+      <p className="text-sm text-slate-600">
+        {!items.length && !dirty && "No tracked items yet. "}
+        {error && dirty ? "Check the error above before retrying." : "Tasks save automatically after a short pause."}
+      </p>
+      <datalist id="action-owners">{choices.map(name=><option key={name} value={name}/>)}</datalist>
+      {!!speakers.length && !!owners.length && (
+        <details className="mt-4 rounded-xl border border-slate-200 p-3 text-sm">
+          <summary className="cursor-pointer font-semibold text-indigo-700">Update task owners</summary>
+          <p className="my-2">Choose a saved speaker for all tasks belonging to one owner. To change just one task, edit its Owner field below.</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <select className={button} aria-label="Current task owner" value={owners.includes(from)?from:""}
+              onChange={e=>setFrom(e.target.value)}>
+              <option value="">Current owner</option>
+              {owners.map(name=><option key={name} value={name}>{name}</option>)}
+            </select>
+            <select className={button} aria-label="New speaker owner" value={speakers.includes(to)?to:""}
+              onChange={e=>setTo(e.target.value)}>
+              <option value="">New owner</option>
+              {speakers.map(name=><option key={name} value={name}>{name}</option>)}
+            </select>
+            <button type="button" className={button} onClick={reassign}
+              disabled={saving || !valid || !owners.includes(from) || !speakers.includes(to) || from===to}>
+              Update matching tasks
+            </button>
+          </div>
+        </details>
+      )}
+      {items.filter(row=>filter==="All" || row.status===filter || (filter==="Overdue" && late(row)) || !row.task.trim()).map(row=>
+        <div key={row.id} className="mt-3 grid gap-3 rounded-xl border border-slate-200 p-4 text-sm sm:grid-cols-2">
+          <label className="sm:col-span-2">Task<input className={input} value={row.task} maxLength={500} onChange={e=>change(row.id,{task:e.target.value})}/></label>
+          <label>Owner<input className={input} list="action-owners" value={row.owner} maxLength={100} onChange={e=>change(row.id,{owner:e.target.value})}/></label>
+          <label>Deadline as stated<input className={input} value={row.deadline} maxLength={100} onChange={e=>change(row.id,{deadline:e.target.value})}/></label>
+          <label>Confirmed due date {late(row)&&<strong className="text-red-700">Overdue</strong>}<input className={input} type="date" value={row.due} onChange={e=>change(row.id,{due:e.target.value})}/></label>
+          <label>Status<select className={input} value={row.status} onChange={e=>change(row.id,{status:e.target.value})}>
+            {["Open","In progress","Done"].map(v=><option key={v}>{v}</option>)}
+          </select></label>
+          <button type="button" className="justify-self-start text-red-700" onClick={()=>{
+            if (!row.task || window.confirm("Remove this tracked task?")) setItems(items.filter(x=>x.id!==row.id));
+          }}>Remove task</button>
+        </div>)}
+    </>}
+  </section>;
+}

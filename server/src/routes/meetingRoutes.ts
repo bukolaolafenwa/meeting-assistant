@@ -1,4 +1,7 @@
-import { revisionFilter, parseSegments } from "../services/recording";
+import { parseActions } from "../services/actions";
+import { cleanPassages, cleanupFailure } from "../services/cleanup";
+import { rateLimit } from "express-rate-limit";
+import { editFilter, revisionFilter, parseSegments } from "../services/recording";
 import { Router } from "express";
 import { isValidObjectId } from "mongoose";
 import { Meeting } from "../models/Meeting";
@@ -199,7 +202,7 @@ meetingRouter.get("/:meetingId/transcript", async (req, res) => {
     const meeting = await Meeting.findOne({
       _id: meetingId,
       owner: res.locals.user.id,
-    }).select("transcript segments recordingRevision transcriptRevision");
+    }).select("transcriptVersion cleanupPending transcript segments recordingRevision transcriptRevision");
 
     if (!meeting) {
       res.status(404).json({ message: "Meeting not found." });
@@ -210,6 +213,8 @@ meetingRouter.get("/:meetingId/transcript", async (req, res) => {
 
     res.json({
       recordingRevision: meeting.recordingRevision,
+      version: meeting.transcriptVersion ?? 0,
+      cleanupPending: meeting.cleanupPending === true,
       transcriptRevision: meeting.transcriptRevision,
       segments: meeting.segments,
       transcript: meeting.transcript ?? "",
@@ -218,6 +223,49 @@ meetingRouter.get("/:meetingId/transcript", async (req, res) => {
     res.status(500).json({
       message: "Could not load the transcript.",
     });
+  }
+});
+
+meetingRouter.post("/:meetingId/transcript/clean", rateLimit({
+  message: { code: "APP_LIMIT", message: "Wait one minute before requesting another cleanup." },
+  windowMs: 60000, limit: 3, keyGenerator: (_req, res) => res.locals.user.id,
+}), async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const match = revisionFilter(req.body?.recordingRevision);
+  const input = parseSegments(req.body?.segments);
+  if (!match || !input?.length || !isValidObjectId(req.params.meetingId)) {
+    res.sendStatus(400);
+    return;
+  }
+  const controller = new AbortController();
+  res.once("close", () => controller.abort());
+  let reading = true;
+  try {
+    const meeting = await Meeting.findOne({
+      _id: req.params.meetingId, owner: res.locals.user.id, ...match,
+    }).select("segments recordingRevision transcriptRevision");
+    if (!meeting || meeting.recordingRevision !== meeting.transcriptRevision ||
+        meeting.segments.length !== input.length || input.some((row, index) => {
+          const saved = meeting.segments[index];
+          return row.text !== saved.text || row.start !== saved.start || row.end !== saved.end;
+        })) {
+      res.status(409).json({ message: "Save the current recording and transcript before cleanup." });
+      return;
+    }
+    if (!process.env.GROQ_API_KEY) {
+      res.status(503).json({ message: "Groq is unavailable. You can still edit manually." });
+      return;
+    }
+    reading = false;
+    const lines = await cleanPassages(input.map(row => row.text), process.env.GROQ_API_KEY, controller.signal);
+    res.json({ lines });
+  } catch (error) {
+    if (res.destroyed || controller.signal.aborted) return;
+    const failure = reading
+      ? { status: 503, code: "CLEAN_DATABASE", message: "Could not load the saved passages. Check MongoDB." }
+      : cleanupFailure(error);
+    console.warn("Transcript cleanup:", failure.code);
+    res.status(failure.status).json({ code: failure.code, message: failure.message });
   }
 });
 
@@ -241,6 +289,11 @@ meetingRouter.put("/:meetingId/transcript", async (req, res) => {
     return;
   }
 
+  const edits = editFilter("transcriptVersion", req.body?.version);
+  if (!edits) {
+    res.status(400).json({ message: "Invalid edit version." });
+    return;
+  }
   const revision = req.body?.recordingRevision;
   const match = revisionFilter(revision);
   if (!match) {
@@ -258,24 +311,27 @@ meetingRouter.put("/:meetingId/transcript", async (req, res) => {
         _id: meetingId,
         owner: res.locals.user.id,
         ...match,
+        ...edits,
       },
       {
-        $set: { transcript, segments, transcriptRevision: revision },
+        $inc: { transcriptVersion: 1 },
+        $set: { transcript, segments, cleanupPending: req.body.cleanupPending === true, transcriptRevision: revision },
       },
       {
         new: true,
         runValidators: true,
       },
-    ).select("transcript");
+    ).select("transcript transcriptVersion");
 
     if (!meeting) {
-      res.status(409).json({ message: "Recording changed. Reload this meeting." });
+      res.status(409).json({ message: "Recording or text changed elsewhere. Copy your edits and reload this meeting." });
       return;
     }
 
     res.setHeader("Cache-Control", "no-store");
 
     res.json({
+      version: meeting.transcriptVersion,
       message: "Transcript saved.",
       transcript: meeting.transcript ?? "",
     });
@@ -300,7 +356,7 @@ meetingRouter.get("/:meetingId/minutes", async (req, res) => {
       _id: meetingId,
       owner: res.locals.user.id,
     }).select(
-      "minutesRevision minutes minutesSourceTranscript minutesLanguage minutesReviewedVersion",
+      "minutesVersion minutesRevision minutes minutesSourceTranscript minutesLanguage minutesReviewedVersion",
     );
 
     if (!meeting) {
@@ -311,6 +367,7 @@ meetingRouter.get("/:meetingId/minutes", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
 
     res.json({
+      version: meeting.minutesVersion ?? 0,
       minutesRevision: meeting.minutesRevision,
       minutes: meeting.minutes ?? "",
       sourceTranscript: meeting.minutesSourceTranscript ?? "",
@@ -378,6 +435,11 @@ meetingRouter.put("/:meetingId/minutes", async (req, res) => {
       })
     : "";
 
+  const edits = editFilter("minutesVersion", req.body?.version);
+  if (!edits) {
+    res.status(400).json({ message: "Invalid edit version." });
+    return;
+  }
   const revision = req.body?.recordingRevision;
   const match = revisionFilter(revision);
   if (!match) {
@@ -391,10 +453,12 @@ meetingRouter.put("/:meetingId/minutes", async (req, res) => {
         _id: meetingId,
         owner: res.locals.user.id,
         ...match,
+        ...edits,
         ...(revision > 0 ? { transcriptRevision: revision } : {}),
-        ...(markReviewed ? { transcript: sourceTranscript } : {}),
+        ...(markReviewed || req.body.automatic === true ? { transcript: sourceTranscript } : {}),
       },
       {
+        $inc: { minutesVersion: 1 },
         $set: {
           minutes,
           minutesRevision: revision,
@@ -407,7 +471,7 @@ meetingRouter.put("/:meetingId/minutes", async (req, res) => {
         new: true,
         runValidators: true,
       },
-    ).select("_id");
+    ).select("_id minutesVersion");
 
     if (!meeting) {
       const ownedMeeting = await Meeting.exists({
@@ -430,6 +494,7 @@ meetingRouter.put("/:meetingId/minutes", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
 
     res.json({
+      version: meeting.minutesVersion,
       message: markReviewed
         ? "Minutes saved and marked as reviewed."
         : "Draft minutes saved to your account.",
@@ -456,7 +521,7 @@ meetingRouter.get("/:meetingId/recap", async (req, res) => {
     const meeting = await Meeting.findOne({
       _id: meetingId,
       owner: res.locals.user.id,
-    }).select("recapRevision recapText recapSourceMinutes recapLanguage");
+    }).select("recapVersion recapRevision recapText recapSourceMinutes recapLanguage");
 
     if (!meeting) {
       res.status(404).json({ message: "Meeting not found." });
@@ -466,6 +531,7 @@ meetingRouter.get("/:meetingId/recap", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
 
     res.json({
+      version: meeting.recapVersion ?? 0,
       recapRevision: meeting.recapRevision,
       recap: {
         text: meeting.recapText ?? "",
@@ -512,6 +578,11 @@ meetingRouter.put("/:meetingId/recap", async (req, res) => {
     return;
   }
 
+  const edits = editFilter("recapVersion", req.body?.version);
+  if (!edits) {
+    res.status(400).json({ message: "Invalid edit version." });
+    return;
+  }
   const revision = req.body?.recordingRevision;
   const match = revisionFilter(revision);
   if (!match) {
@@ -524,8 +595,11 @@ meetingRouter.put("/:meetingId/recap", async (req, res) => {
         _id: meetingId,
         owner: res.locals.user.id,
         ...match,
+        ...edits,
+        ...(req.body.automatic === true ? { minutes: sourceMinutes, minutesRevision: revision, minutesLanguage: language as (typeof Meeting)["prototype"]["minutesLanguage"] } : {}),
       },
       {
+        $inc: { recapVersion: 1 },
         $set: {
           recapRevision: revision,
           recapText: text,
@@ -537,16 +611,17 @@ meetingRouter.put("/:meetingId/recap", async (req, res) => {
         new: true,
         runValidators: true,
       },
-    ).select("_id");
+    ).select("_id recapVersion");
 
     if (!meeting) {
-      res.status(409).json({ message: "Recording changed. Reload this meeting." });
+      res.status(409).json({ message: "Recording or text changed elsewhere. Copy your edits and reload this meeting." });
       return;
     }
 
     res.setHeader("Cache-Control", "no-store");
 
     res.json({
+      version: meeting.recapVersion,
       message: "Recap saved to your account.",
     });
   } catch {
@@ -649,4 +724,29 @@ meetingRouter.patch("/:meetingId", async (req, res) => {
       message: "Could not update meeting details.",
     });
   }
+});
+// Tasks belong to the meeting and survive reprocessing and recording changes.
+meetingRouter.get("/:meetingId/actions", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const _id = req.params.meetingId;
+  if (!isValidObjectId(_id)) return res.sendStatus(404);
+  const doc = await Meeting.findOne({ _id, owner: res.locals.user.id }).select("actions actionVersion");
+  if (!doc) return res.sendStatus(404);
+  return res.json({ items: doc.actions ?? [], version: doc.actionVersion ?? 0 });
+});
+
+meetingRouter.put("/:meetingId/actions", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const _id = req.params.meetingId;
+  if (!isValidObjectId(_id)) return res.sendStatus(404);
+  const actions = parseActions(req.body?.items);
+  const check = editFilter("actionVersion", req.body?.version);
+  if (req.body?.version === undefined || !actions || !check) return res.status(400).json({
+    message: "Check task names, dates and the 150 item limit."
+  });
+  const doc = await Meeting.findOneAndUpdate({ _id, owner: res.locals.user.id, ...check },
+    { $set: { actions }, $inc: { actionVersion: 1 } }, { new: true, runValidators: true })
+    .select("actionVersion");
+  if (!doc) return res.status(409).json({ message: "Tasks changed elsewhere. Copy your edits before reloading." });
+  return res.json({ version: doc.actionVersion });
 });
