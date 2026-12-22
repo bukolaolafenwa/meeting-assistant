@@ -1,5 +1,9 @@
 import type { Segment } from "./TranscriptTimeline";
 
+function labelled(row:Segment) {
+  return (row.speaker?.trim() ? row.speaker.trim()+": " : "") + row.text.trim();
+}
+
 export function timestamp(ms: number) {
   return new Date(ms).toISOString().slice(11, 23);
 }
@@ -9,14 +13,14 @@ export function subtitles(rows: Segment[], format: "srt" | "vtt") {
   return (format === "vtt" ? "WEBVTT\n\n" : "") + rows.map((row, index) => {
     const start = Math.round(row.start * 1000);
     const end = Math.max(start + 1, Math.round(row.end * 1000));
-    const text = row.text.replace(/\s+/g, " ").trim().replaceAll("&", "&amp;")
+    const text = labelled(row).replace(/\s+/g, " ").trim().replaceAll("&", "&amp;")
       .replaceAll("<", "&lt;").replaceAll(">", "&gt;");
     return `${index + 1}\n${stamp(start)} --> ${stamp(end)}\n${text}\n`;
   }).join("\n");
 }
 
 export async function exportTranscript(rows: Segment[], title: string, format: string) {
-  const lines = rows.map(row => timestamp(Math.floor(row.start) * 1000).slice(0, 8) + "  " + row.text.trim());
+  const lines = rows.map(row => timestamp(Math.floor(row.start) * 1000).slice(0, 8) + "  " + labelled(row));
   const text = lines.join("\n\n");
   if (format === "copy") return navigator.clipboard.writeText(text);
   if (format === "pdf") {

@@ -1,3 +1,4 @@
+import ActionTracker from "./ActionTracker";
 import { processMeeting, stages, type Pending } from "../processMeeting";
 import { useAutosave } from "../hooks/useAutosave";
 import { API_URL } from "../api";
@@ -48,6 +49,7 @@ function MeetingAudio({ meeting }: MeetingAudioProps) {
   const player = useRef<HTMLAudioElement>(null);
   const [revision, setRevision] = useState(0);
   const [sourceRevision, setSourceRevision] = useState(0);
+  const [savedPassages, setSavedPassages] = useState<Segment[]>([]);
   const [segments, setSegments] = useState<Segment[]>([]);
   const [timelineDirty, setTimelineDirty] = useState(false);
   const [cleaning, setCleaning] = useState(false);
@@ -72,6 +74,7 @@ function MeetingAudio({ meeting }: MeetingAudioProps) {
   const [failure, setFailure] = useState("");
   const [finished, setFinished] = useState(false);
   const [draftsBlocked, setDraftsBlocked] = useState(true);
+  const [taskSource, setTaskSource] = useState("");
   const [generation, setGeneration] = useState(0);
   const [language, setLanguage] = useState("English");
   useEffect(() => () => run.current?.abort(), []);
@@ -246,6 +249,7 @@ useEffect(() => {
       version.current = result.version ?? 0;
       setSourceRevision(result.transcriptRevision);
       setSegments(result.segments ?? []);
+      setSavedPassages(result.segments ?? []);
       setTranscript(result.transcript);
       setSavedTranscript(result.transcript);
       setTranscriptStatus(
@@ -294,6 +298,7 @@ useEffect(() => {
   setTimelineDirty(false);
   setPreview("");
   setSegments([]);
+  setSavedPassages([]);
   setAudioUrl(url);
   setError("");
   setUploadStatus("");
@@ -634,6 +639,7 @@ useEffect(() => {
       setFreshTranscript(false);
       setTimelineDirty(false);
       setSavedTranscript(textToSave);
+      setSavedPassages(segments);
       setTranscriptStatus("Transcript saved to your account.");
     }
   } catch (error) {
@@ -691,6 +697,7 @@ useEffect(() => {
           setTranscript(data.transcript);
           setSavedTranscript(data.transcript);
           setSegments(data.segments);
+          setSavedPassages(data.segments);
           setSourceRevision(data.transcriptRevision);
           setTranscriptStatus("Transcript saved to your account.");
         },
@@ -965,8 +972,8 @@ useEffect(() => {
           </select>
         </div>
       )}
-      {!isRecording && !isStarting && segments.length > 0 && audioUrl && (freshTranscript || revision === sourceRevision) && (
-        <TranscriptTimeline key={audioUrl} player={player} segments={segments}
+      {!isRecording && !isStarting && segments.length > 0 && audioFile && audioUrl && (freshTranscript || revision === sourceRevision) && (
+        <TranscriptTimeline file={audioFile} attendees={meeting.attendees} key={audioUrl} player={player} segments={segments}
           title={meeting.title} meetingId={meetingId} revision={revision}
           saveMessage={isSavingTranscript ? "Saving transcript…" :
             timelineDirty || freshTranscript || transcript !== savedTranscript
@@ -1087,12 +1094,14 @@ useEffect(() => {
         key={meetingId + ":" + generation}
         outputLanguage={language}
         setOutputLanguage={setLanguage}
+        reportMinutes={setTaskSource}
         reportBlocked={setDraftsBlocked}
         meeting={meeting}
         transcript={transcript}
         recordingRevision={revision}
         disabled={isBusy || hasUnsavedAudio || sourceRevision !== revision || freshTranscript}
 />
+      <ActionTracker passages={savedPassages} meetingId={meetingId} attendees={meeting.attendees} minutes={isBusy || hasUnsavedAudio || draftsBlocked ? "" : taskSource}/>
     </section>
   );
 }

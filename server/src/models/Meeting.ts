@@ -60,6 +60,12 @@ const meetingSchema = new Schema(
       default: null,
     },
 
+    actionVersion: { type: Number, default: 0 },
+    actions: {
+      type: [new Schema({ id: String, task: String, owner: String, deadline: String,
+        due: String, status: String }, { _id: false, id: false })],
+      default: [],
+    },
     transcriptVersion: { type: Number, default: 0 },
     minutesVersion: { type: Number, default: 0 },
     recapVersion: { type: Number, default: 0 },
@@ -69,7 +75,7 @@ const meetingSchema = new Schema(
     minutesRevision: { type: Number, default: 0 },
     recapRevision: { type: Number, default: 0 },
     segments: {
-      type: [new Schema({ start: Number, end: Number, text: String, cleaned: String, bookmarked: Boolean }, { _id: false })],
+      type: [new Schema({ start: Number, end: Number, text: String, cleaned: String, speaker: String, bookmarked: Boolean }, { _id: false })],
       default: [],
     },
     transcript: {

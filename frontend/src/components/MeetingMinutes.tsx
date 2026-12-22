@@ -12,6 +12,7 @@ type MeetingMinutesProps = {
   transcript: string;
   recordingRevision: number;
   disabled: boolean;
+  reportMinutes: (text: string) => void;
   reportBlocked: (value: boolean) => void;
   outputLanguage: string;
   setOutputLanguage: (language: string) => void;
@@ -21,7 +22,7 @@ function MeetingMinutes({
   meeting,
   transcript,
   recordingRevision,
-  disabled, reportBlocked, outputLanguage, setOutputLanguage,
+  disabled, reportMinutes, reportBlocked, outputLanguage, setOutputLanguage,
 }: MeetingMinutesProps) {
   const meetingId = meeting.id;
 
@@ -162,6 +163,10 @@ useEffect(() => {
   useEffect(() => reportBlocked(blocked), [blocked, reportBlocked]);
   useAutosave(currentMinutesSnapshot, dirty,
     !isBusy && !sourceChanged && origin === recordingRevision && !!minutes.trim() && !error, saveMinutes);
+
+  useEffect(() => {
+    reportMinutes(!disabled && !dirty && !sourceChanged ? minutes : "");
+  }, [disabled, dirty, sourceChanged, minutes, reportMinutes]);
 
   const isReviewed =
   minutes.trim() !== "" &&

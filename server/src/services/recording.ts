@@ -8,7 +8,7 @@ export function revisionFilter(revision: unknown) {
     : { recordingRevision: revision };
 }
 
-export type Segment = { start: number; end: number; text: string; cleaned?: string; bookmarked?: boolean };
+export type Segment = { start: number; end: number; text: string; cleaned?: string; speaker?: string; bookmarked?: boolean };
 
 export function parseSegments(value: unknown): Segment[] | null {
   if (!Array.isArray(value) || value.length > 5000) return null;
@@ -21,6 +21,10 @@ export function parseSegments(value: unknown): Segment[] | null {
     size += item.text.length;
     if (size > 100000) return null;
     const segment: Segment = { start: item.start, end: item.end, text: item.text };
+    if (item.speaker !== undefined) {
+      if (typeof item.speaker !== "string" || item.speaker.length > 60 || /[\r\n]/.test(item.speaker)) return null;
+      if (item.speaker.trim()) segment.speaker = item.speaker.trim();
+    }
     if (item.bookmarked === true) segment.bookmarked = true;
     if (item.cleaned !== undefined) {
       if (typeof item.cleaned !== "string" || !item.cleaned.trim()) return null;

@@ -1,13 +1,16 @@
+import SpeakerTools from "./SpeakerTools";
 import { API_URL } from "../api";
 import { exportTranscript } from "./transcriptExport";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { clock } from "./RecordingMonitor";
 
-export type Segment = { start: number; end: number; text: string; cleaned?: string; bookmarked?: boolean };
+export type Segment = { start: number; end: number; text: string; cleaned?: string; speaker?: string; bookmarked?: boolean };
 
 export default function TranscriptTimeline({
-  player, segments, meetingId, title, revision, update, applyText, setCleaning, disabled, canClean, saveMessage,
+  file, attendees, player, segments, meetingId, title, revision, update, applyText, setCleaning, disabled, canClean, saveMessage,
 }: {
+  file: File;
+  attendees: string;
   title: string;
   meetingId: string;
   revision: number;
@@ -142,7 +145,7 @@ export default function TranscriptTimeline({
   }
 
   const rows = selected.map((segment, index) => ({ segment, index }))
-    .filter(({ segment }) => (!onlyStars || segment.bookmarked) && (!needle || segment.text.toLowerCase().includes(needle)));
+    .filter(({ segment }) => (!onlyStars || segment.bookmarked) && (!needle || segment.speaker?.toLowerCase().includes(needle) || segment.text.toLowerCase().includes(needle)));
   return (
     <section className="mt-6 rounded-2xl border border-slate-200 p-4">
       <h3 className="font-semibold text-slate-900">{showingClean ? "Cleaned" : "Original"} transcript</h3>
@@ -180,8 +183,10 @@ export default function TranscriptTimeline({
       </div>
       {notice && <p role="status" className="mt-2 text-sm text-indigo-800">{notice}</p>}
       {saveMessage && <p className="mt-2 text-sm text-slate-700">{saveMessage}</p>}
+      <SpeakerTools file={file} attendees={attendees || ""} segments={segments} disabled={disabled}
+        update={update} setBusy={setCleaning}/>
       <div className="my-4 flex flex-wrap items-center gap-3">
-        <input type="search" aria-label="Search transcript" placeholder="Find a word or phrase"
+        <input type="search" aria-label="Search transcript" placeholder="Find a speaker, word or phrase"
           className="min-w-0 flex-1 rounded-lg border border-slate-300 p-2" value={query}
           onChange={event => setQuery(event.target.value)} />
         <label className="flex items-center gap-2 text-sm">
@@ -200,9 +205,14 @@ export default function TranscriptTimeline({
             onClick={() => update(segments.map((row, i) => i === index ? { ...row, bookmarked: !row.bookmarked } : row))}>
             {segment.bookmarked ? "★" : "☆"}
           </button>
+          <input type="text" list="speaker-list" aria-label={"Speaker at "+clock(segment.start)}
+            className="w-24 rounded-lg border border-slate-200 p-2 text-sm sm:w-32"
+            placeholder="Speaker" maxLength={60} readOnly={disabled}
+            value={segment.speaker ?? ""} onChange={e=>update(segments.map((row,i)=>
+              i===index?{...row,speaker:e.target.value||undefined}:row))}/>
           <button type="button" onClick={() => void jump(segment.start)}
             aria-current={index === active ? "true" : undefined}
-            className="flex w-full gap-3 rounded-lg px-2 py-3 text-left text-sm leading-6 hover:bg-slate-50 aria-current:bg-indigo-50 aria-current:text-indigo-950">
+            className="flex min-w-0 flex-1 flex-col gap-1 rounded-lg sm:flex-row sm:gap-3 px-2 py-3 text-left text-sm leading-6 hover:bg-slate-50 aria-current:bg-indigo-50 aria-current:text-indigo-950">
             <span className="font-mono font-medium text-indigo-700">{clock(segment.start)}</span>
             <span>{highlight(segment.text)}</span>
           </button>

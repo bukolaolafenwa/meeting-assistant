@@ -1,3 +1,4 @@
+import { parseActions } from "../services/actions";
 import { cleanPassages, cleanupFailure } from "../services/cleanup";
 import { rateLimit } from "express-rate-limit";
 import { editFilter, revisionFilter, parseSegments } from "../services/recording";
@@ -723,4 +724,29 @@ meetingRouter.patch("/:meetingId", async (req, res) => {
       message: "Could not update meeting details.",
     });
   }
+});
+// Tasks belong to the meeting and survive reprocessing and recording changes.
+meetingRouter.get("/:meetingId/actions", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const _id = req.params.meetingId;
+  if (!isValidObjectId(_id)) return res.sendStatus(404);
+  const doc = await Meeting.findOne({ _id, owner: res.locals.user.id }).select("actions actionVersion");
+  if (!doc) return res.sendStatus(404);
+  return res.json({ items: doc.actions ?? [], version: doc.actionVersion ?? 0 });
+});
+
+meetingRouter.put("/:meetingId/actions", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const _id = req.params.meetingId;
+  if (!isValidObjectId(_id)) return res.sendStatus(404);
+  const actions = parseActions(req.body?.items);
+  const check = editFilter("actionVersion", req.body?.version);
+  if (req.body?.version === undefined || !actions || !check) return res.status(400).json({
+    message: "Check task names, dates and the 150 item limit."
+  });
+  const doc = await Meeting.findOneAndUpdate({ _id, owner: res.locals.user.id, ...check },
+    { $set: { actions }, $inc: { actionVersion: 1 } }, { new: true, runValidators: true })
+    .select("actionVersion");
+  if (!doc) return res.status(409).json({ message: "Tasks changed elsewhere. Copy your edits before reloading." });
+  return res.json({ version: doc.actionVersion });
 });
