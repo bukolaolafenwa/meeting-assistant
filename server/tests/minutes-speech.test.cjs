@@ -4,6 +4,7 @@ const express = require("express");
 const { once } = require("node:events");
 
 test("minutes require saved, current text and enforce the limit before spending credits", async t => {
+  t.mock.method(require("../dist/services/budget"),"checkBudget",async()=>undefined);
   const auth = require("../dist/middleware/requireAuth");
   const { Meeting } = require("../dist/models/Meeting");
   t.mock.method(auth, "requireAuth", (_req, res, next) => {

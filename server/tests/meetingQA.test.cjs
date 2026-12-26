@@ -70,6 +70,7 @@ test("owner scope, local search, mock Groq answers and quota fallback",
   const other=await Meeting.create({owner:new mongoose.Types.ObjectId(),title:"Other",date:m.date,transcript:"Secret"});
   const express=require("express"),app=express();
   app.use(require("cookie-parser")(),express.json(),require("../dist/routes/questionRoutes").questionRouter);
+  app.use("/usage",require("../dist/routes/usageRoutes").usageRouter);
   const server=app.listen(0,"127.0.0.1");
   t.after(()=>server.close());
   await require("node:events").once(server,"listening");
@@ -103,6 +104,14 @@ test("owner scope, local search, mock Groq answers and quota fallback",
   assert.equal(list.mode,"tasks");
   assert.equal(list.claims.length,3);
   assert.equal(calls,0);
+  const usageUrl="http://127.0.0.1:"+server.address().port+"/usage";
+  const opts={headers:{cookie:SESSION_COOKIE+"="+token}};
+  assert.equal((await localFetch(usageUrl)).status,401);
+  assert.equal((await localFetch(usageUrl+"?days=0",opts)).status,400);
+  const before=await (await localFetch(usageUrl,opts)).json();
+  assert.equal(before.recent.length,3);
+  assert.ok(before.recent.every(row=>row.provider==="Local"));
+  assert.ok(before.recent.some(row=>row.feature==="Task lookup"));
   assert.equal((await post()).claims[0].quote,m.transcript);
   assert.equal((await post()).mode,"local");
   const failed=await post();
@@ -110,6 +119,8 @@ test("owner scope, local search, mock Groq answers and quota fallback",
   assert.ok(!JSON.stringify(failed).includes("provider secret"));
   assert.equal((await post()).mode,"local");
   assert.equal(calls,3);
+  const after=await (await localFetch(usageUrl,opts)).json();
+  assert.equal(after.recent.filter(row=>row.provider==="Groq").length,3);
 });
 
 test("agenda and conversational questions find sources, unrelated topics do not",()=>{

@@ -59,6 +59,7 @@ export default function MeetingQuestions({meetings,onOpen}:{
         return;
       }
       setResult(data);
+      window.dispatchEvent(new Event("meeting:usage"));
     } catch {
       if(active.current===controller) setError("Couldn’t reach the meeting server. Check your connection and try again.");
     } finally {

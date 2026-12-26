@@ -1,3 +1,5 @@
+import {budgetMessage} from "./budget";
+import { groqFetch } from "./aiUsage";
 import OpenAI from "openai";
 
 class CleanupError extends Error {}
@@ -18,6 +20,8 @@ export function readLines(raw: string, count: number): string[] {
 // Only return controlled messages. SDK errors can include private prompts and credentials.
 export function cleanupFailure(error: unknown) {
   const problem = (status: number, code: string, message: string) => ({ status, code, message });
+  const reason=budgetMessage(error);
+  if(reason) return problem(429,"APP_BUDGET",reason);
   if (error instanceof CleanupError) {
     if (error.message === "size") return problem(422, "CLEAN_SIZE", "A passage or the result is too long for cleanup.");
     if (error.message === "truncated") return problem(502, "CLEAN_INCOMPLETE", "Groq stopped before finishing the passages.");
@@ -39,8 +43,8 @@ export function cleanupFailure(error: unknown) {
   return problem(500, "CLEAN_INTERNAL", "The server could not finish cleanup.");
 }
 
-export async function cleanPassages(texts: string[], apiKey: string, signal: AbortSignal) {
-  const client = new OpenAI({ apiKey, baseURL: "https://api.groq.com/openai/v1",
+export async function cleanPassages(texts: string[], apiKey: string, signal: AbortSignal, owner?:string) {
+  const client = new OpenAI({fetch:owner ? groqFetch(owner,"Transcript cleanup") : undefined, apiKey, baseURL: "https://api.groq.com/openai/v1",
     maxRetries: 0, timeout: 45000 });
   const result: string[] = [];
   for (let i = 0; i < texts.length;) {

@@ -1,3 +1,4 @@
+import UsageDashboard from "../components/UsageDashboard";
 import MeetingQuestions from "../components/MeetingQuestions";
 import MeetingCalendar from "../components/MeetingCalendar";
 import ActionDashboard from "../components/ActionDashboard";
@@ -186,6 +187,7 @@ function Dashboard({
         }}/>
       )}
       {!showForm && meetings.length>0 && <MeetingQuestions meetings={meetings} onOpen={openMeeting}/>}
+      {!showForm && <UsageDashboard/>}
       <ActionDashboard onOpenMeeting={openMeeting} schedule={meetings}/>
       <RecordingMigration />
 

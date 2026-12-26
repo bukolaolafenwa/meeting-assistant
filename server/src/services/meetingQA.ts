@@ -1,3 +1,4 @@
+import { groqFetch } from "./aiUsage";
 import OpenAI from "openai";
 
 type RecordData = {
@@ -110,8 +111,8 @@ export function validateClaims(raw:string,sources:Source[]):Claim[] {
   });
 }
 
-export async function askGroq(question:string,sources:Source[],key:string,signal:AbortSignal) {
-  const client=new OpenAI({apiKey:key,baseURL:"https://api.groq.com/openai/v1",maxRetries:0,timeout:25000});
+export async function askGroq(question:string,sources:Source[],key:string,signal:AbortSignal, owner?:string) {
+  const client=new OpenAI({fetch:owner ? groqFetch(owner,"Meeting Q&A") : undefined,apiKey:key,baseURL:"https://api.groq.com/openai/v1",maxRetries:0,timeout:25000});
   const evidence=sources.map(({meetingId,...s},i)=>({...s,source:i+1}));
   const result=await client.chat.completions.create({
     model:"openai/gpt-oss-20b",reasoning_effort:"low",max_completion_tokens:1200,

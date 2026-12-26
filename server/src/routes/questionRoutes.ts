@@ -1,3 +1,5 @@
+import {budgetMessage} from "../services/budget";
+import { localUsage } from "../services/aiUsage";
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { requireAuth } from "../middleware/requireAuth";
@@ -35,21 +37,39 @@ questionRouter.post("/",requireAuth,rateLimit({
     .sort({date:-1,startTime:-1}).lean();
   if(meetings.length!==ids.length) return res.status(404).json({message:"A selected meeting is unavailable. Refresh the page."});
   const list=outstandingList(meetings,question);
-  if(list) return res.json(list);
+  if(list) {
+    await localUsage(owner,"Task lookup");
+    return res.json(list);
+  }
   const evidence=retrieve(meetings,question.trim());
   const local=(message:string)=>res.json({...evidence,claims:[],mode:"local",message});
+  if(!evidence.sources.length || mode==="local" || !process.env.GROQ_API_KEY?.trim())
+    await localUsage(owner,"Saved search");
   if(!evidence.sources.length) return local("No matching saved evidence found. Try different terms or save the transcript first.");
   if(mode==="local") return local("Matching saved excerpts. No AI credits used.");
   const key=process.env.GROQ_API_KEY?.trim();
   if(!key) return local("Groq is not configured. Showing saved excerpts.");
-  if(Date.now()<cooldown || !reserveQuestion(owner)) return local("AI request limit reached. Showing saved excerpts.");
+  const reservedAt=Date.now();
+  if(reservedAt<cooldown || !reserveQuestion(owner,reservedAt)) {
+    await localUsage(owner,"Saved search");
+    return local("AI request limit reached. Showing saved excerpts.");
+  }
   const controller=new AbortController();
   res.once("close",()=>controller.abort());
   try {
-    const claims=await askGroq(question.trim(),evidence.sources,key,controller.signal);
+    const claims=await askGroq(question.trim(),evidence.sources,key,controller.signal,owner);
     if(!res.destroyed) return res.json({...evidence,claims,mode:"ai",message:claims.length?
       "Check each answer against its source.":"The selected excerpts did not support an answer."});
   } catch(err) {
+    const reason=budgetMessage(err);
+    if(reason){
+      const recent=calls.get(owner);
+      const index=recent?.indexOf(reservedAt)??-1;
+      if(recent && index>=0) recent.splice(index,1);
+      await localUsage(owner,"Saved search");
+      if(!res.destroyed) return local(reason+" Showing saved excerpts. No Groq request sent.");
+      return;
+    }
     if((err as {status?:number})?.status===429) cooldown=Date.now()+60000;
     if(!res.destroyed) return local("AI unavailable or its references could not be verified. Showing saved excerpts.");
   }

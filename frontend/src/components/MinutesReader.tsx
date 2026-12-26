@@ -78,7 +78,7 @@ export default function MinutesReader({
       if (stopActive === stop) stopActive = undefined;
     }, { once: true });
 
-    function device(fallback: boolean) {
+    function device(fallback: boolean, budget=false) {
       if (signal.aborted) return;
       clearPlayer();
       const synth = window.speechSynthesis;
@@ -108,7 +108,7 @@ export default function MinutesReader({
         }
       }
       setState("playing");
-      setMessage(fallback ? "AI audio unavailable. Using your device voice." : "Using your device voice.");
+      setMessage(budget ? "Budget protection active. Using your device voice." : fallback ? "AI audio unavailable. Using your device voice." : "Using your device voice.");
       if (synth.paused) synth.resume();
       next();
     }
@@ -125,7 +125,8 @@ export default function MinutesReader({
           signal: AbortSignal.any([signal, AbortSignal.timeout(kind === "minutes" ? 35_000 : 15_000)]),
         });
         if (!response.ok || !response.headers.get("content-type")?.startsWith("audio/mpeg")) {
-          return device(true);
+          const info=response.status===429 ? await response.json().catch(()=>null) : null;
+          return device(true,info?.budget===true);
         }
         const blob = await response.blob();
         if (signal.aborted) return;

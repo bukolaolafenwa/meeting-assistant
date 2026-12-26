@@ -1,3 +1,4 @@
+import { speechFetch } from "../services/aiUsage";
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { requireAuth } from "../middleware/requireAuth";
@@ -54,12 +55,16 @@ speechRouter.post("/:meetingId/:kind", requireAuth, rateLimit({
     if (res.destroyed) return;
     const url = "https://api.elevenlabs.io/v1/text-to-speech/" +
       encodeURIComponent(voice) + "?output_format=mp3_44100_128";
-    const response = await fetch(url, {
+    const response = await speechFetch(res.locals.user.id, kind, Array.from(text).length, url, {
       method: "POST",
       headers: { "xi-api-key": key, "Content-Type": "application/json", Accept: "audio/mpeg" },
       body: JSON.stringify({ model_id: "eleven_multilingual_v2", text }),
       signal: AbortSignal.timeout(kind === "minutes" ? 30_000 : 12_000),
     });
+    if (response.headers.get("x-app-budget")==="blocked") {
+      res.status(429).json({fallback:"device",budget:true});
+      return;
+    }
     if (!response.ok) {
       const reason = await response.text();
       if (/quota_exceeded|insufficient_credits/i.test(reason)) {
