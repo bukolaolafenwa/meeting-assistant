@@ -3,6 +3,7 @@ import { Schema, model } from "mongoose";
 const audioSchema = new Schema(
   {
     gridId: String,
+    durationSeconds: Number,
     savedAt: Date,
     filename: {
       type: String,

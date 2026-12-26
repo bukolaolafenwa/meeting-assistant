@@ -2,7 +2,7 @@ import {checkBudget} from "./budget";
 import { Schema, model, connection } from "mongoose";
 import { localDate } from "./reminders";
 
-type GroqFeature = "Transcription" | "Transcript cleanup" | "Minutes" | "Recap" | "Meeting Q&A";
+type GroqFeature = "Transcription" | "Transcript cleanup" | "Minutes" | "Recap" | "Meeting Q&A" | "Meeting analytics";
 type Feature = GroqFeature | "Minutes speech" | "Recap speech" | "Task lookup" | "Saved search";
 type Metrics = { tokens?: number; seconds?: number; characters?: number };
 type Event = Metrics & {

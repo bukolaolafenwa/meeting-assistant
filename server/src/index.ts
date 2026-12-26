@@ -1,3 +1,4 @@
+import { analyticsRouter } from "./routes/analyticsRoutes";
 import "dotenv/config";
 import {budgetMessage} from "./services/budget";
 import { groqFetch } from "./services/aiUsage";
@@ -67,6 +68,7 @@ app.use("/api/auth", authRouter);
 app.use("/api/speech", speechRouter);
 app.use("/api/notifications", notificationRouter);
 app.use("/api/search", searchRouter);
+app.use("/api/analytics", analyticsRouter);
 app.use("/api/usage", usageRouter);
 app.use("/api/questions", questionRouter);
 app.use("/api/meetings", meetingRouter);
