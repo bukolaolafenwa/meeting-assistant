@@ -1,3 +1,4 @@
+import NotificationCenter from "./NotificationCenter";
 import { useEffect, useState } from "react";
 import { API_URL } from "../api";
 import { formatDay, localDay } from "../deadlines";
@@ -83,7 +84,9 @@ export default function ActionDashboard({onOpenMeeting}: {onOpenMeeting: (id: st
   const start = current * pageSize;
   const totals = ownerSummary(rows, today, owner);
 
-  return <section aria-label="Action items across meetings" className="mt-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+  return <>
+    <NotificationCenter tasks={rows} onOpenMeeting={onOpenMeeting}/>
+    <section aria-label="Action items across meetings" className="mt-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h2 className="text-xl font-bold text-slate-900">Action items</h2>
@@ -154,5 +157,6 @@ export default function ActionDashboard({onOpenMeeting}: {onOpenMeeting: (id: st
           </div>}
         </footer>}
       </>)}
-  </section>;
+    </section>
+  </>;
 }
