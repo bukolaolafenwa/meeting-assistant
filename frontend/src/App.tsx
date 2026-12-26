@@ -1,3 +1,4 @@
+import {initialSearch,type Passage} from "./globalSearch";
 import { useEffect, useState } from "react";
 import Dashboard from "./pages/Dashboard";
 import MeetingDetails from "./pages/MeetingDetails";
@@ -23,6 +24,8 @@ function isMeeting(value: unknown): value is Meeting {
 }
 
 function App() {
+  const [search,setSearch]=useState(initialSearch);
+  const [passage,setPassage]=useState<Passage>();
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -215,14 +218,16 @@ function App() {
           <MeetingDetails
             key={selectedMeeting.id}
             meeting={selectedMeeting}
-            onBack={() => setSelectedMeetingId(null)}
+            passage={passage}
+            onBack={() => {setPassage(undefined);setSelectedMeetingId(null);}}
             onUpdateMeeting={handleUpdateMeeting}
           />
         ) : (
           <Dashboard
             meetings={meetings}
             onCreateMeeting={handleCreateMeeting}
-            onOpenMeeting={setSelectedMeetingId}
+            search={search} setSearch={setSearch}
+            onOpenMeeting={(id,jump)=>{setPassage(jump);setSelectedMeetingId(id);if(!jump) window.scrollTo(0,0);}}
           />
         )}
       </div>

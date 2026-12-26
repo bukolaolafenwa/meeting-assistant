@@ -7,8 +7,10 @@ import { clock } from "./RecordingMonitor";
 export type Segment = { start: number; end: number; text: string; cleaned?: string; speaker?: string; bookmarked?: boolean };
 
 export default function TranscriptTimeline({
+  initiallyClean=false,
   file, attendees, player, segments, meetingId, title, revision, update, applyText, setCleaning, disabled, canClean, saveMessage,
 }: {
+  initiallyClean?:boolean;
   file: File;
   attendees: string;
   title: string;
@@ -23,7 +25,7 @@ export default function TranscriptTimeline({
   player: RefObject<HTMLAudioElement | null>;
   segments: Segment[];
 }) {
-  const [clean, setClean] = useState(false);
+  const [clean, setClean] = useState(initiallyClean);
   const [onlyStars, setOnlyStars] = useState(false);
   const [notice, setNotice] = useState("");
   const [format, setFormat] = useState("txt");
