@@ -1104,7 +1104,7 @@ useEffect(() => {
         recordingRevision={revision}
         disabled={isBusy || hasUnsavedAudio || sourceRevision !== revision || freshTranscript}
 />
-      <ActionTracker passages={savedPassages} meetingId={meetingId} attendees={meeting.attendees} minutes={isBusy || hasUnsavedAudio || draftsBlocked ? "" : taskSource}/>
+      <ActionTracker meetingDate={meeting.date} passages={savedPassages} meetingId={meetingId} attendees={meeting.attendees} minutes={isBusy || hasUnsavedAudio || draftsBlocked ? "" : taskSource}/>
     </section>
   );
 }

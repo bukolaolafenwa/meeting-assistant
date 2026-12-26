@@ -47,3 +47,14 @@ test("only owner can read tasks and stale saves cannot replace tracked items",as
   assert.equal((await save(0)).status,409);
   assert.equal((await save(1)).status,200);
 });
+
+test("manual creation day survives validation and Mongoose hydration alongside older tasks",()=>{
+  const manual={...item,id:"two",manualCreatedOn:"2026-12-26"};
+  const rows=[item,manual];
+  const actions=parseActions(rows);
+  assert.deepEqual(actions,rows);
+  const saved=new Meeting({actions}).toObject();
+  assert.deepEqual(Meeting.hydrate(saved).toObject().actions,rows);
+  for (const value of ["",null,42,{},"2026-02-29","2026-12-26T00:00Z","0000-01-01"])
+    assert.equal(parseActions([{...item,manualCreatedOn:value}]),null);
+});
