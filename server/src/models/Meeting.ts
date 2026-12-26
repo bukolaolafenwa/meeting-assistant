@@ -2,6 +2,8 @@ import { Schema, model } from "mongoose";
 
 const audioSchema = new Schema(
   {
+    gridId: String,
+    savedAt: Date,
     filename: {
       type: String,
       required: true,
@@ -70,6 +72,13 @@ const meetingSchema = new Schema(
     minutesVersion: { type: Number, default: 0 },
     recapVersion: { type: Number, default: 0 },
     cleanupPending: { type: Boolean, default: false },
+    audioHistory: {
+      type: [new Schema({
+        revision: { type: Number, required: true },
+        audio: { type: audioSchema, required: true },
+      }, { _id:false })],
+      default: [],
+    },
     recordingRevision: { type: Number, default: 0 },
     transcriptRevision: { type: Number, default: 0 },
     minutesRevision: { type: Number, default: 0 },

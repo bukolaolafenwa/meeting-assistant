@@ -1,3 +1,4 @@
+import RecordingHistory from "./RecordingHistory";
 import ActionTracker from "./ActionTracker";
 import { processMeeting, stages, type Pending } from "../processMeeting";
 import { useAutosave } from "../hooks/useAutosave";
@@ -470,7 +471,7 @@ useEffect(() => {
   if (
     hasSavedAudio &&
     !window.confirm(
-      "Replace this meeting's saved recording? This deletes the old audio, timestamped passages, bookmarks and cleaned timeline. Only the saved editor text is retained. Cancel to keep the old recording or use a separate meeting.",
+      "Make this the current recording? The previous audio stays in history. Its timestamps, bookmarks and cleaned timeline will be cleared. Download any text you need before continuing.",
     )
   ) {
     return;
@@ -896,6 +897,8 @@ useEffect(() => {
         </section>
       )}
 
+      {!isLoadingAudio && (hasSavedAudio || revision > 0) &&
+        <RecordingHistory key={meetingId + "-" + revision} meetingId={meetingId} revision={revision} disabled={isBusy}/>}
       {!isRecording && !isStarting && audioFile && audioUrl && (
         <div className="mt-6 rounded-xl bg-slate-50 p-4">
           <h3 className="font-semibold text-slate-900">

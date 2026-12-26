@@ -76,7 +76,7 @@ export async function processMeeting(options: {
   const writeRecap = writeMinutes || !r.recap.text.trim() || r.recapRevision !== revision ||
     r.recap.sourceMinutes !== m.minutes || r.recap.language !== options.language;
   const replace = [
-    options.upload && options.replacing && "recording, timeline and bookmarks",
+    options.upload && options.replacing && "current recording, timeline and bookmarks (previous audio stays in history)",
     transcribe && (t.transcript || t.segments.length) && "transcript",
     writeMinutes && m.minutes && "minutes and review status", writeRecap && r.recap.text && "recap",
   ].filter(Boolean);
