@@ -1,3 +1,4 @@
+import MeetingAnalytics from "../components/MeetingAnalytics";
 import GlobalSearch from "../components/GlobalSearch";
 import {initialSearch,type Passage,type SearchState} from "../globalSearch";
 import UsageDashboard from "../components/UsageDashboard";
@@ -84,6 +85,7 @@ function Dashboard({
         }}/>
       )}
       {!showForm && meetings.length>0 && <MeetingQuestions meetings={meetings} onOpen={openMeeting}/>}
+      {!showForm && <MeetingAnalytics onOpen={openMeeting}/>}
       {!showForm && <UsageDashboard/>}
       <ActionDashboard onOpenMeeting={openMeeting} schedule={meetings}/>
       <RecordingMigration />
