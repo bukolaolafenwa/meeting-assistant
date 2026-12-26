@@ -1,3 +1,4 @@
+import MeetingQuestions from "../components/MeetingQuestions";
 import { downloadCalendar,slot } from "../calendar";
 import { useContext, useEffect, useState } from "react";
 import type { Meeting } from "../types/meeting";
@@ -169,6 +170,7 @@ function MeetingDetails({
             </button>
           </section>
 
+          <MeetingQuestions meetings={[meeting]}/>
           <MeetingAudio key={meeting.id} meeting={meeting} />
         </>
       )}

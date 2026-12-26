@@ -1,3 +1,4 @@
+import MeetingQuestions from "../components/MeetingQuestions";
 import MeetingCalendar from "../components/MeetingCalendar";
 import ActionDashboard from "../components/ActionDashboard";
 import RecordingMigration from "../components/RecordingMigration";
@@ -184,6 +185,7 @@ function Dashboard({
           requestAnimationFrame(()=>document.getElementById("title")?.focus());
         }}/>
       )}
+      {!showForm && meetings.length>0 && <MeetingQuestions meetings={meetings} onOpen={openMeeting}/>}
       <ActionDashboard onOpenMeeting={openMeeting} schedule={meetings}/>
       <RecordingMigration />
 

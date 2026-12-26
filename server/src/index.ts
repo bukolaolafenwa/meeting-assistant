@@ -20,6 +20,7 @@ import { meetingRouter } from "./routes/meetingRoutes";
 import { audioRouter } from "./routes/audioRoutes";
 import { speechRouter } from "./routes/speechRoutes";
 import { notificationRouter } from "./routes/notificationRoutes";
+import { questionRouter } from "./routes/questionRoutes";
 
 
 const app = express();
@@ -61,6 +62,7 @@ app.use((req, res, next) => {
 app.use("/api/auth", authRouter);
 app.use("/api/speech", speechRouter);
 app.use("/api/notifications", notificationRouter);
+app.use("/api/questions", questionRouter);
 app.use("/api/meetings", meetingRouter);
 app.use("/api/audio", requireAuth);
 app.use("/api/audio", audioRouter);
