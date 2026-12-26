@@ -1,3 +1,6 @@
+import {chatRouter} from "./chatRoutes";
+import {acquire,context,firstChat,maxTurns,retrievalQuery,validChat,type Answer} from "../services/chats";
+import type {RecordData} from "../services/meetingQA";
 import {budgetMessage} from "../services/budget";
 import { localUsage } from "../services/aiUsage";
 import { Router } from "express";
@@ -7,6 +10,7 @@ import { Meeting } from "../models/Meeting";
 import { retrieve, askGroq, outstandingList } from "../services/meetingQA";
 
 export const questionRouter=Router();
+questionRouter.use("/chats",chatRouter);
 let cooldown=0;
 const calls=new Map<string,number[]>();
 export function reserveQuestion(owner:string,now=Date.now()) {
@@ -29,6 +33,12 @@ questionRouter.post("/",requireAuth,rateLimit({
     !["local","ai"].includes(mode)) {
     return res.status(400).json({message:"Choose 1–5 meetings and enter a question of up to 500 characters."});
   }
+  const {saveChat=false,chatId,version}=req.body;
+  if(typeof saveChat!=="boolean" || new Set(ids).size!==ids.length ||
+    (chatId!==undefined && (!saveChat || !validChat(chatId) || !Number.isSafeInteger(version) || version<1))){
+    return res.status(400).json({message:"Invalid chat or meeting selection."});
+  }
+  if(chatId && version>=maxTurns) return res.status(409).json({message:"Start a new chat after 20 questions."});
   const owner=String(res.locals.user.id);
   const meetings=await Meeting.find({owner,_id:{$in:ids}})
     .select("title date startTime endTime agenda attendees actions transcript segments.text segments.start "+
@@ -36,13 +46,42 @@ questionRouter.post("/",requireAuth,rateLimit({
       "recordingRevision transcriptRevision minutesRevision recapRevision")
     .sort({date:-1,startTime:-1}).lean();
   if(meetings.length!==ids.length) return res.status(404).json({message:"A selected meeting is unavailable. Refresh the page."});
+  const lease=chatId?await acquire(owner,ids,chatId,version):null;
+  if(chatId && !lease) return res.status(409).json({message:"Chat busy, changed or unavailable. Reopen it from History."});
+  const controller=new AbortController();
+  res.once("close",()=>controller.abort());
+  let committed=false;
+  try {
+    if(res.destroyed) return;
+    if(lease && lease.bytes>6000000) return res.status(409).json({message:"Chat storage limit reached. Start a new chat."});
+    const answer=await respond(meetings,owner,question.trim(),mode,context(lease?.history??[]),controller.signal);
+    if(res.destroyed) return;
+    if(!saveChat) return res.json(answer);
+    const turn={question:question.trim(),at:new Date(),answer};
+    const bytes=Buffer.byteLength(JSON.stringify(turn));
+    try {
+      if(bytes>8000000) throw Error("Answer too large");
+      const id=lease?chatId:await firstChat(owner,ids,turn,bytes);
+      if(lease && !await lease.append(turn,bytes)) throw Error("Stale chat");
+      committed=true;
+      return res.json({...answer,chatId:id,version:lease?version+1:1,at:turn.at});
+    } catch {
+      return res.json({...answer,saveError:true});
+    }
+  } finally {
+    if(lease && !committed) await lease.release().catch(()=>undefined);
+  }
+});
+
+async function respond(meetings:RecordData[],owner:string,question:string,mode:string,
+  history:ReturnType<typeof context>,signal:AbortSignal):Promise<Answer>{
   const list=outstandingList(meetings,question);
   if(list) {
     await localUsage(owner,"Task lookup");
-    return res.json(list);
+    return list;
   }
-  const evidence=retrieve(meetings,question.trim());
-  const local=(message:string)=>res.json({...evidence,claims:[],mode:"local",message});
+  const evidence=retrieve(meetings,mode==="ai"?retrievalQuery(question,history):question);
+  const local=(message:string)=>({...evidence,claims:[],mode:"local",message});
   if(!evidence.sources.length || mode==="local" || !process.env.GROQ_API_KEY?.trim())
     await localUsage(owner,"Saved search");
   if(!evidence.sources.length) return local("No matching saved evidence found. Try different terms or save the transcript first.");
@@ -54,11 +93,9 @@ questionRouter.post("/",requireAuth,rateLimit({
     await localUsage(owner,"Saved search");
     return local("AI request limit reached. Showing saved excerpts.");
   }
-  const controller=new AbortController();
-  res.once("close",()=>controller.abort());
   try {
-    const claims=await askGroq(question.trim(),evidence.sources,key,controller.signal,owner);
-    if(!res.destroyed) return res.json({...evidence,claims,mode:"ai",message:claims.length?
+    const claims=await askGroq(question.trim(),evidence.sources,key,signal,owner,history);
+    return ({...evidence,claims,mode:"ai",message:claims.length?
       "Check each answer against its source.":"The selected excerpts did not support an answer."});
   } catch(err) {
     const reason=budgetMessage(err);
@@ -67,10 +104,9 @@ questionRouter.post("/",requireAuth,rateLimit({
       const index=recent?.indexOf(reservedAt)??-1;
       if(recent && index>=0) recent.splice(index,1);
       await localUsage(owner,"Saved search");
-      if(!res.destroyed) return local(reason+" Showing saved excerpts. No Groq request sent.");
-      return;
+      return local(reason+" Showing saved excerpts. No Groq request sent.");
     }
     if((err as {status?:number})?.status===429) cooldown=Date.now()+60000;
-    if(!res.destroyed) return local("AI unavailable or its references could not be verified. Showing saved excerpts.");
+    return local("AI unavailable or its references could not be verified. Showing saved excerpts.");
   }
-});
+}
