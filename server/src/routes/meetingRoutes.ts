@@ -297,7 +297,7 @@ meetingRouter.post("/:meetingId/transcript/clean", rateLimit({
       return;
     }
     reading = false;
-    const lines = await cleanPassages(input.map(row => row.text), process.env.GROQ_API_KEY, controller.signal);
+    const lines = await cleanPassages(input.map(row => row.text), process.env.GROQ_API_KEY, controller.signal, res.locals.user.id);
     res.json({ lines });
   } catch (error) {
     if (res.destroyed || controller.signal.aborted) return;

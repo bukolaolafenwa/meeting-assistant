@@ -1,4 +1,7 @@
 import "dotenv/config";
+import {budgetMessage} from "./services/budget";
+import { groqFetch } from "./services/aiUsage";
+import { usageRouter } from "./routes/usageRoutes";
 import { prepareTranscript } from "./services/longMeeting";
 import { parseSegments } from "./services/recording";
 import express from "express";
@@ -62,6 +65,7 @@ app.use((req, res, next) => {
 app.use("/api/auth", authRouter);
 app.use("/api/speech", speechRouter);
 app.use("/api/notifications", notificationRouter);
+app.use("/api/usage", usageRouter);
 app.use("/api/questions", questionRouter);
 app.use("/api/meetings", meetingRouter);
 app.use("/api/audio", requireAuth);
@@ -129,6 +133,7 @@ app.post(
       }
 
       const groq = new OpenAI({
+        fetch: groqFetch(res.locals.user.id, "Transcription"),
         apiKey: process.env.GROQ_API_KEY,
         baseURL: "https://api.groq.com/openai/v1",
       });
@@ -153,6 +158,10 @@ app.post(
         segments: parseSegments(transcription.segments) ?? [],
       });
     } catch (error) {
+      if (budgetMessage(error)) {
+        res.status(429).json({message:budgetMessage(error)});
+        return;
+      }
       if (error instanceof OpenAI.APIError) {
         console.error(
           "Groq transcription error:",
@@ -243,6 +252,7 @@ const meetingDetails = {
 
   try {
     const groq = new OpenAI({
+      fetch: groqFetch(res.locals.user.id, "Minutes"),
       apiKey: process.env.GROQ_API_KEY,
       baseURL: "https://api.groq.com/openai/v1",
     });
@@ -362,6 +372,10 @@ Keep the minutes concise and faithful to the source.
       minutes,
     });
   } catch (error) {
+    if (budgetMessage(error)) {
+      res.status(429).json({message:budgetMessage(error)});
+      return;
+    }
     if (error instanceof OpenAI.APIError) {
       console.error(
         "Minutes generation API error:",
@@ -430,6 +444,7 @@ app.post("/api/minutes/recap", async (req, res) => {
 
   try {
     const groq = new OpenAI({
+      fetch: groqFetch(res.locals.user.id, "Recap"),
       apiKey: process.env.GROQ_API_KEY,
       baseURL: "https://api.groq.com/openai/v1",
     });
@@ -489,6 +504,10 @@ Return only the recap as plain text suitable for reading aloud.
       recap,
     });
   } catch (error) {
+    if (budgetMessage(error)) {
+      res.status(429).json({message:budgetMessage(error)});
+      return;
+    }
     if (error instanceof OpenAI.APIError) {
       console.error(
         "Recap API error:",
