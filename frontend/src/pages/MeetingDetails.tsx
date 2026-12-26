@@ -1,3 +1,4 @@
+import { downloadCalendar,slot } from "../calendar";
 import { useContext, useEffect, useState } from "react";
 import type { Meeting } from "../types/meeting";
 import MeetingAudio from "../components/MeetingAudio";
@@ -85,6 +86,7 @@ function MeetingDetails({
     const changed =
       details.title !== meeting.title ||
       details.date !== meeting.date ||
+      details.startTime !== meeting.startTime || details.endTime !== meeting.endTime ||
       details.attendees !== meeting.attendees ||
       details.agenda !== meeting.agenda;
 
@@ -118,8 +120,10 @@ function MeetingDetails({
         </h1>
 
         <p className="mt-3 text-slate-600">
-          <time dateTime={meeting.date}>{meeting.date}</time>
+          <time dateTime={meeting.date}>{meeting.date}</time> · {slot(meeting)}
+          {!!meeting.remindMinutes && <span> · Reminder {meeting.remindMinutes===1440?"1 day":meeting.remindMinutes+" min"} before</span>}
         </p>
+        <button type="button" className="mt-2 font-semibold text-indigo-700" onClick={()=>downloadCalendar([meeting])}>Export to calendar (.ics)</button>
       </header>
 
       {status && (
@@ -130,12 +134,7 @@ function MeetingDetails({
 
       {isEditing ? (
         <MeetingForm
-          initialValues={{
-            title: meeting.title,
-            date: meeting.date,
-            attendees: meeting.attendees,
-            agenda: meeting.agenda,
-          }}
+          initialValues={meeting}
           onCreateMeeting={saveDetails}
           onCancel={() => setIsEditing(false)}
         />

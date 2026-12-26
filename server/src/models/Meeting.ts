@@ -45,6 +45,11 @@ const meetingSchema = new Schema(
       required: true,
     },
 
+    startTime: { type: String, default: "" },
+    endTime: { type: String, default: "" },
+    remindMinutes: { type: Number, default: 0 },
+    scheduleVersion: { type: Number, default: 0 },
+
     attendees: {
       type: String,
       default: "",

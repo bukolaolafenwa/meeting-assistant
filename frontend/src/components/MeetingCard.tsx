@@ -1,3 +1,4 @@
+import { slot } from "../calendar";
 import type { Meeting } from "../types/meeting";
 
 type MeetingCardProps = {
@@ -61,7 +62,7 @@ try {
       </h2>
 
       <p className="mt-2 text-sm text-slate-500">
-        <time dateTime={meeting.date}>{meeting.date}</time>
+        <time dateTime={meeting.date}>{meeting.date}</time> · {slot(meeting)}
       </p>
 
       <p className="mt-4 whitespace-pre-wrap text-slate-700">

@@ -1,14 +1,15 @@
+import MeetingCalendar from "../components/MeetingCalendar";
 import ActionDashboard from "../components/ActionDashboard";
 import RecordingMigration from "../components/RecordingMigration";
 import { useEffect, useState } from "react";
 import MeetingForm from "../components/MeetingForm";
 import MeetingCard from "../components/MeetingCard";
-import type { Meeting } from "../types/meeting";
+import type { Meeting, MeetingDraft } from "../types/meeting";
 
 type DashboardProps = {
   meetings: Meeting[];
   onCreateMeeting: (
-    meeting: Omit<Meeting, "id">,
+    meeting: MeetingDraft,
   ) => Promise<void>;
   onOpenMeeting: (id: string) => void;
 };
@@ -24,6 +25,8 @@ function Dashboard({
   onCreateMeeting,
   onOpenMeeting,
 }: DashboardProps) {
+  const [defaultDate,setDefaultDate]=useState("");
+  const [created,setCreated]=useState("");
   const [showForm, setShowForm] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -129,11 +132,18 @@ function Dashboard({
         );
 
   async function handleCreateMeeting(
-    meeting: Omit<Meeting, "id">,
+    meeting: MeetingDraft,
   ): Promise<void> {
     await onCreateMeeting(meeting);
+    setCreated((meeting.count && meeting.count>1 ? "Created "+meeting.count+" meetings" : "Created one meeting")+
+      " for “"+meeting.title+"” starting "+meeting.date+".");
+    setDefaultDate("");
     setShowForm(false);
     setSearchQuery("");
+  }
+
+  function openMeeting(id:string) {
+    if (!showForm || window.confirm("Leave the form and discard the unsaved meeting?")) onOpenMeeting(id);
   }
 
   return (
@@ -155,20 +165,27 @@ function Dashboard({
 
         <button
           type="button"
-          onClick={() => setShowForm((previous) => !previous)}
+          onClick={() => {setCreated("");setDefaultDate("");setShowForm(true);}}
+          hidden={showForm}
           aria-expanded={showForm}
           aria-controls="meeting-form"
           className="cursor-pointer rounded-lg bg-indigo-600 px-5 py-3 font-medium text-white hover:bg-indigo-700"
         >
-          {showForm ? "Close form" : "+ Create meeting"}
+          + Create meeting
         </button>
       </header>
-      <ActionDashboard onOpenMeeting={onOpenMeeting} />
-      <RecordingMigration />
-
-      {showForm && (
-        <MeetingForm onCreateMeeting={handleCreateMeeting} />
+      {created && <p role="status" className="mt-3 break-words text-emerald-800">{created}</p>}
+      {showForm ? (
+        <MeetingForm defaultDate={defaultDate} onCreateMeeting={handleCreateMeeting}
+          onCancel={()=>{setShowForm(false);setDefaultDate("");}}/>
+      ) : (
+        <MeetingCalendar meetings={meetings} onOpen={onOpenMeeting} onSchedule={day=>{
+          setCreated("");setDefaultDate(day);setShowForm(true);
+          requestAnimationFrame(()=>document.getElementById("title")?.focus());
+        }}/>
       )}
+      <ActionDashboard onOpenMeeting={openMeeting} schedule={meetings}/>
+      <RecordingMigration />
 
       <div className="mt-8">
         <label
@@ -258,7 +275,7 @@ function Dashboard({
               <MeetingCard
                 key={meeting.id}
                 meeting={meeting}
-                onOpenMeeting={onOpenMeeting}
+                onOpenMeeting={openMeeting}
               />
             ))}
           </div>
