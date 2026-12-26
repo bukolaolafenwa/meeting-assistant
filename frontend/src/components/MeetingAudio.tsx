@@ -1,9 +1,10 @@
+import {highlights,type Passage} from "../globalSearch";
 import RecordingHistory from "./RecordingHistory";
 import ActionTracker from "./ActionTracker";
 import { processMeeting, stages, type Pending } from "../processMeeting";
 import { useAutosave } from "../hooks/useAutosave";
 import { API_URL } from "../api";
-import RecordingMonitor from "./RecordingMonitor";
+import RecordingMonitor,{clock} from "./RecordingMonitor";
 import TranscriptTimeline, { type Segment } from "./TranscriptTimeline";
 import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
@@ -13,9 +14,10 @@ import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
 
 type MeetingAudioProps = {
   meeting: Meeting;
+  passage?:Passage;
 };
 
-function MeetingAudio({ meeting }: MeetingAudioProps) {
+function MeetingAudio({ meeting,passage }: MeetingAudioProps) {
   const meetingId = meeting.id;
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [audioUrl, setAudioUrl] = useState("");
@@ -68,6 +70,64 @@ function MeetingAudio({ meeting }: MeetingAudioProps) {
   const [savedTranscript, setSavedTranscript] = useState("");
 
   const version = useRef(0);
+  const target=useRef<HTMLDivElement>(null);
+  const jumped=useRef(false);
+  const [jumpNotice,setJumpNotice]=useState("");
+  const [dismissed,setDismissed]=useState(false);
+  const changed=hasUnsavedAudio || freshTranscript || isRecording || isStarting;
+  useEffect(()=>{
+    if(!passage || dismissed) return;
+    if(changed){setDismissed(true);return;}
+    const box=target.current;
+    box?.focus({preventScroll:true});
+    box?.scrollIntoView({block:"center"});
+  },[passage,changed,dismissed]);
+
+  useEffect(()=>{
+    if(!passage || jumped.current || dismissed || changed || isLoadingTranscript || isLoadingAudio) return;
+    const audio=player.current;
+    if(!audio || revision!==passage.revision || sourceRevision!==revision ||
+       !savedPassages.some(s=>s.start===passage.seconds)){
+      setJumpNotice("Audio unavailable or the passage changed. Check the latest recording before trying again.");
+      jumped.current=true;
+      return;
+    }
+    const box=target.current;
+    const fail=()=>{
+      if(jumped.current) return;
+      jumped.current=true;
+      setJumpNotice("Could not seek to the saved time. Try selecting the timestamp in the transcript.");
+    };
+    const confirm=()=>{
+      if(jumped.current || audio.seeking) return;
+      if(Math.abs(audio.currentTime-passage.seconds)>0.15) return fail();
+      jumped.current=true;
+      setJumpNotice("Search passage selected. Press Play to listen.");
+      if(document.activeElement===box) {
+        audio.focus({preventScroll:true});
+        box?.scrollIntoView({block:"center"});
+      }
+    };
+    const seek=()=>{
+      try {
+        if(audio.duration<passage.seconds) return fail();
+        audio.addEventListener("seeked",confirm);
+        audio.currentTime=passage.seconds;
+        if(!audio.seeking) confirm();
+      } catch {fail();}
+    };
+    const timer=window.setTimeout(fail,15000);
+    audio.addEventListener("error",fail);
+    if(audio.error) fail();
+    else if(audio.readyState>=1) seek();
+    else audio.addEventListener("loadedmetadata",seek,{once:true});
+    return ()=>{
+      clearTimeout(timer);
+      audio.removeEventListener("loadedmetadata",seek);
+      audio.removeEventListener("seeked",confirm);
+      audio.removeEventListener("error",fail);
+    };
+  },[passage,isLoadingAudio,isLoadingTranscript,revision,sourceRevision,savedPassages,changed,dismissed,audioUrl]);
   const pending = useRef<Pending>({});
   const run = useRef<AbortController | null>(null);
   const [processing, setProcessing] = useState(false);
@@ -955,6 +1015,17 @@ useEffect(() => {
         </div>
       )}
 
+      {passage && !dismissed && !changed && <div tabIndex={-1} ref={target}
+        className="mt-4 scroll-mt-24 rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-sm">
+        <div className="flex flex-wrap justify-between gap-2">
+          <strong className="text-indigo-900">Search match · {clock(passage.seconds)}</strong>
+          <button type="button" className="cursor-pointer text-indigo-700" onClick={()=>setDismissed(true)}>Dismiss match</button>
+        </div>
+        <p className="my-2 break-words">{highlights(passage.excerpt??"",passage.words??[]).map((part,i)=>
+          i%2?<mark key={i} className="bg-amber-200">{part}</mark>:part)}</p>
+        <p role="status" className="font-medium text-indigo-800">{jumpNotice || (isLoadingAudio || isLoadingTranscript
+          ? "Loading the recording and transcript…" : "Finding this passage in the recording…")}</p>
+      </div>}
       {!isRecording && !isStarting && audioUrl && (
         <div className="sticky top-2 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
           <audio ref={player} key={audioUrl} controls preload="auto" src={audioUrl}
@@ -976,7 +1047,7 @@ useEffect(() => {
         </div>
       )}
       {!isRecording && !isStarting && segments.length > 0 && audioFile && audioUrl && (freshTranscript || revision === sourceRevision) && (
-        <TranscriptTimeline file={audioFile} attendees={meeting.attendees} key={audioUrl} player={player} segments={segments}
+        <TranscriptTimeline initiallyClean={passage?.revision===revision && !hasUnsavedAudio && passage.cleaned} file={audioFile} attendees={meeting.attendees} key={audioUrl} player={player} segments={segments}
           title={meeting.title} meetingId={meetingId} revision={revision}
           saveMessage={isSavingTranscript ? "Saving transcript…" :
             timelineDirty || freshTranscript || transcript !== savedTranscript

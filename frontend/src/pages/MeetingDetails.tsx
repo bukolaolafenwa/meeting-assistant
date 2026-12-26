@@ -1,3 +1,4 @@
+import type {Passage} from "../globalSearch";
 import MeetingQuestions from "../components/MeetingQuestions";
 import { downloadCalendar,slot } from "../calendar";
 import { useContext, useEffect, useState } from "react";
@@ -8,6 +9,7 @@ import { UnsavedChangesContext } from "../hooks/useUnsavedChanges";
 
 type MeetingDetailsProps = {
   meeting: Meeting;
+  passage?:Passage;
   onBack: () => void;
   onUpdateMeeting: (
     id: string,
@@ -16,6 +18,7 @@ type MeetingDetailsProps = {
 };
 
 function MeetingDetails({
+  passage,
   meeting,
   onBack,
   onUpdateMeeting,
@@ -171,7 +174,7 @@ function MeetingDetails({
           </section>
 
           <MeetingQuestions meetings={[meeting]}/>
-          <MeetingAudio key={meeting.id} meeting={meeting} />
+          <MeetingAudio passage={passage} key={meeting.id} meeting={meeting} />
         </>
       )}
     </>

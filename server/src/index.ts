@@ -1,6 +1,7 @@
 import "dotenv/config";
 import {budgetMessage} from "./services/budget";
 import { groqFetch } from "./services/aiUsage";
+import { searchRouter } from "./routes/searchRoutes";
 import { usageRouter } from "./routes/usageRoutes";
 import { prepareTranscript } from "./services/longMeeting";
 import { parseSegments } from "./services/recording";
@@ -65,6 +66,7 @@ app.use((req, res, next) => {
 app.use("/api/auth", authRouter);
 app.use("/api/speech", speechRouter);
 app.use("/api/notifications", notificationRouter);
+app.use("/api/search", searchRouter);
 app.use("/api/usage", usageRouter);
 app.use("/api/questions", questionRouter);
 app.use("/api/meetings", meetingRouter);
