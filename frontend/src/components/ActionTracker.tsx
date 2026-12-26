@@ -1,3 +1,4 @@
+import { checkDeadline, formatDay, localDay } from "../deadlines";
 import { renamedGroups, updateOwners } from "../ownerChanges";
 import type { Segment } from "./TranscriptTimeline";
 import { useEffect, useRef, useState } from "react";
@@ -6,12 +7,31 @@ import { useAutosave } from "../hooks/useAutosave";
 import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
 import { suggestions, type Task } from "../actionSuggestions";
 
-type Item = Task & { id:string; status:string; due:string };
+type DatedTask = Task & { manualCreatedOn?: string };
+type Item = DatedTask & { id:string; status:string; due:string };
 const input = "w-full rounded-lg border border-slate-300 bg-white p-2 text-sm";
 const button = "rounded-lg border border-indigo-200 px-3 py-2 text-sm font-medium text-indigo-700 disabled:opacity-50";
 const normalize = (s:string) => s.trim().toLowerCase();
-export default function ActionTracker({meetingId,minutes,attendees,passages}:{
-  passages:Segment[];
+function DeadlineHint({row, meetingDate, confirm}:{
+  row: DatedTask & {due?: string};
+  meetingDate: string;
+  confirm?: (date: string) => void;
+}) {
+  const {suggestion, warning} = checkDeadline(row.deadline, meetingDate, row.due, row.manualCreatedOn);
+  if (!suggestion && !warning) return null;
+  return <div className={`sm:col-span-2 flex flex-wrap items-center gap-2 rounded-lg p-3 text-sm ${
+    warning ? "bg-amber-50 text-amber-900" : "bg-indigo-50 text-indigo-900"
+  }`}>
+    <span role="status">{warning} {suggestion && <>Suggested date <strong>{formatDay(suggestion)}</strong></>}</span>
+    {suggestion && confirm && <button type="button" className={button + " bg-white"}
+      onClick={()=>confirm(suggestion)}>
+      {row.due ? "Replace confirmed date" : "Use suggested date"}
+    </button>}
+  </div>;
+}
+
+export default function ActionTracker({meetingDate,meetingId,minutes,attendees,passages}:{
+  meetingDate:string; passages:Segment[];
   meetingId:string; minutes:string; attendees:string;
 }) {
   const url = API_URL + "/api/meetings/" + meetingId + "/actions";
@@ -32,8 +52,7 @@ export default function ActionTracker({meetingId,minutes,attendees,passages}:{
   const snapshot = JSON.stringify(items);
   const dirty = snapshot !== saved;
   const valid = items.every(row => row.task.trim());
-  const today = new Date();
-  const date = new Date(today.getTime()-today.getTimezoneOffset()*60000).toISOString().slice(0,10);
+  const date = localDay();
   const late = (row:Item) => row.status !== "Done" && !!row.due && row.due < date;
   useUnsavedChanges(dirty || saving);
   useEffect(()=>{
@@ -95,7 +114,7 @@ export default function ActionTracker({meetingId,minutes,attendees,passages}:{
     setFilter("All");
   }
 
-  function add(task:Task){
+  function add(task:DatedTask){
     if(items.length>=150) return;
     setFilter("All");
     setItems([...items,{...task,id:crypto.randomUUID(),due:"",status:"Open"}]);
@@ -118,11 +137,17 @@ export default function ActionTracker({meetingId,minutes,attendees,passages}:{
     <p className="my-2 text-sm text-slate-600">Tasks stay with this meeting when you process it again. Assignments do not send notifications.</p>
     {error && <p role="alert" className="my-2 text-red-700">{error}</p>}
     {!ready ? (!error && "Loading tasks…") : <>
+      <p className="text-sm text-slate-600">
+        New manual tasks use the day you add them. Tasks from minutes and older tasks use the meeting date.
+        “Next Monday” means the first Monday after the meeting. Use DD/MM/YYYY for slash dates.
+        Only confirmed dates count towards overdue tasks.
+      </p>
       {proposed.length>0 && <div className="my-4 rounded-xl bg-indigo-50 p-4">
         <h3 className="font-semibold">Suggestions from saved minutes</h3>
         <p className="text-sm">Check the owner and deadline before tracking each task.</p>
         {proposed.map((row,i)=><div className="mt-3 flex flex-wrap items-center justify-between gap-2" key={i}>
-          <p className="min-w-0 break-words text-sm">{row.task} · {row.owner || "Unassigned"} · {row.deadline || "No deadline"}</p>
+          <div className="min-w-0"><p className="min-w-0 break-words text-sm">{row.task} · {row.owner || "Unassigned"} · {row.deadline || "No deadline"}</p>
+          <DeadlineHint row={row} meetingDate={meetingDate}/></div>
           <button type="button" className={button} disabled={items.length>=150} onClick={()=>add(row)}>Track task</button>
         </div>)}
       </div>}
@@ -131,7 +156,7 @@ export default function ActionTracker({meetingId,minutes,attendees,passages}:{
         <select className={button} aria-label="Filter action items" value={filter} onChange={e=>setFilter(e.target.value)}>
           {["All","Open","In progress","Done","Overdue"].map(v=><option key={v}>{v}</option>)}
         </select>
-        <button type="button" disabled={items.length>=150} className={button} onClick={()=>add({task:"",owner:"",deadline:""})}>+ Add task</button>
+        <button type="button" disabled={items.length>=150} className={button} onClick={()=>add({task:"",owner:"",deadline:"",manualCreatedOn:localDay()})}>+ Add task</button>
         <button type="button" className={button} disabled={!dirty || !valid || saving} onClick={save}>
           {error && dirty ? "Retry save" : "Save tasks"}
         </button>
@@ -172,11 +197,16 @@ export default function ActionTracker({meetingId,minutes,attendees,passages}:{
         <div key={row.id} className="mt-3 grid gap-3 rounded-xl border border-slate-200 p-4 text-sm sm:grid-cols-2">
           <label className="sm:col-span-2">Task<input className={input} value={row.task} maxLength={500} onChange={e=>change(row.id,{task:e.target.value})}/></label>
           <label>Owner<input className={input} list="action-owners" value={row.owner} maxLength={100} onChange={e=>change(row.id,{owner:e.target.value})}/></label>
-          <label>Deadline as stated<input className={input} value={row.deadline} maxLength={100} onChange={e=>change(row.id,{deadline:e.target.value})}/></label>
+          <label>Deadline as stated<input className={input} placeholder="Tomorrow, next Monday, in two weeks…" value={row.deadline} maxLength={100} onChange={e=>change(row.id,{deadline:e.target.value})}/>
+            <span className="mt-1 block text-xs text-slate-600">
+              Relative to {row.manualCreatedOn ? "task creation" : "meeting date"} · {formatDay(row.manualCreatedOn ?? meetingDate) || "unavailable"}
+            </span>
+          </label>
           <label>Confirmed due date {late(row)&&<strong className="text-red-700">Overdue</strong>}<input className={input} type="date" value={row.due} onChange={e=>change(row.id,{due:e.target.value})}/></label>
           <label>Status<select className={input} value={row.status} onChange={e=>change(row.id,{status:e.target.value})}>
             {["Open","In progress","Done"].map(v=><option key={v}>{v}</option>)}
           </select></label>
+          <DeadlineHint row={row} meetingDate={meetingDate} confirm={due=>change(row.id,{due})}/>
           <button type="button" className="justify-self-start text-red-700" onClick={()=>{
             if (!row.task || window.confirm("Remove this tracked task?")) setItems(items.filter(x=>x.id!==row.id));
           }}>Remove task</button>

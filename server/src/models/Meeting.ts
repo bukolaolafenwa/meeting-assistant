@@ -65,7 +65,7 @@ const meetingSchema = new Schema(
     actionVersion: { type: Number, default: 0 },
     actions: {
       type: [new Schema({ id: String, task: String, owner: String, deadline: String,
-        due: String, status: String }, { _id: false, id: false })],
+        due: String, manualCreatedOn: String, status: String }, { _id: false, id: false })],
       default: [],
     },
     transcriptVersion: { type: Number, default: 0 },
