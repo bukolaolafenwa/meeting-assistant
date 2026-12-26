@@ -1,13 +1,14 @@
+import type { Meeting } from "../types/meeting";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API_URL } from "../api";
 import { formatDay } from "../deadlines";
 import type { Row } from "../actionDashboard";
 
-const labels = {overdue:"Overdue", today:"Due today", tomorrow:"Due tomorrow", upcoming:"Due in 2–7 days"};
+const labels = {meeting:"Starting soon",overdue:"Overdue", today:"Due today", tomorrow:"Due tomorrow", upcoming:"Due in 2–7 days"};
 type Kind = keyof typeof labels;
 type AlertItem = {
   key:string; meetingId:string; title:string; task:string; owner:string;
-  due:string; kind:Kind; firstSeen:string; read:boolean; dismissed:boolean;
+  meetingTime?:string; due:string; kind:Kind; firstSeen:string; read:boolean; dismissed:boolean;
 };
 type Inbox = {
   active:AlertItem[]; history:AlertItem[]; unread:number;
@@ -17,9 +18,10 @@ type Change = {action:"readAll"} | {action:"read"|"dismiss"; key:string}
   | {action:"preference";kind:Kind;enabled:boolean};
 const tabs = ["Inbox","History","Preferences"] as const;
 const link = "cursor-pointer text-sm font-semibold text-indigo-700 hover:underline disabled:opacity-50";
-const colors = {overdue:"text-rose-700", today:"text-amber-800", tomorrow:"text-indigo-700", upcoming:"text-slate-700"};
+const colors = {meeting:"text-teal-700",overdue:"text-rose-700", today:"text-amber-800", tomorrow:"text-indigo-700", upcoming:"text-slate-700"};
 
-export default function NotificationCenter({tasks,onOpenMeeting}:{
+export default function NotificationCenter({tasks,onOpenMeeting,schedule}:{
+  schedule?:Meeting[];
   tasks:Row[]; onOpenMeeting:(id:string)=>void;
 }) {
   const [data,setData] = useState<Inbox>();
@@ -89,7 +91,7 @@ export default function NotificationCenter({tasks,onOpenMeeting}:{
     // Also refresh after the dashboard loads tasks or confirms a status change.
     const timer = window.setTimeout(()=>void request(),100);
     return ()=>clearTimeout(timer);
-  },[tasks,request]);
+  },[tasks,request,schedule]);
 
   const items = tab==="Inbox" ? data?.active : data?.history;
   const locked = busy || !!error;
@@ -120,7 +122,7 @@ export default function NotificationCenter({tasks,onOpenMeeting}:{
       </div>
       <p className="my-3 text-sm text-slate-600">{tab==="History"
         ? "Up to 100 dismissed or past reminders. Dates and task details reflect the earlier reminder."
-        : "For your account across all meetings. Only confirmed dates trigger reminders. No messages are sent to assignees."}</p>
+        : "For your account across all meetings. Reminders use confirmed task dates and scheduled meeting times. No messages are sent to assignees."}</p>
       {data && (tab==="Preferences" ? <fieldset disabled={locked}>
         <legend className="font-semibold">Show reminders for</legend>
         <div className="my-3 grid gap-2 sm:grid-cols-2">
@@ -138,7 +140,7 @@ export default function NotificationCenter({tasks,onOpenMeeting}:{
             {!item.read && "● Unread · "}{labels[item.kind]} · {formatDay(item.due)}
           </p>
           <h3 className="my-1 break-words font-semibold text-slate-900">{item.task}</h3>
-          <p className="break-words text-slate-600">{item.owner.trim() || "Unassigned"} · {item.title}</p>
+          <p className="break-words text-slate-600">{item.meetingTime || ((item.owner.trim() || "Unassigned")+" · "+item.title)}</p>
           {tab==="History" ? <p className="mt-2 text-xs text-slate-600">
             {item.dismissed?"Dismissed":"Archived"} · First shown {formatDay(item.firstSeen)}
           </p> : <div className="mt-2 flex flex-wrap gap-4">

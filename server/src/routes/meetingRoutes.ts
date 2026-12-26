@@ -1,3 +1,4 @@
+import { reserve, schedule, ScheduleConflict } from "../services/schedule";
 import { parseActions } from "../services/actions";
 import { cleanPassages, cleanupFailure } from "../services/cleanup";
 import { rateLimit } from "express-rate-limit";
@@ -15,6 +16,7 @@ function toMeetingResponse(meeting: {
   _id: { toString(): string };
   title: string;
   date: string;
+  startTime?:string; endTime?:string; remindMinutes?:number; scheduleVersion?:number;
   attendees: string;
   agenda: string;
 }) {
@@ -22,6 +24,8 @@ function toMeetingResponse(meeting: {
     id: meeting._id.toString(),
     title: meeting.title,
     date: meeting.date,
+    startTime:meeting.startTime ?? "", endTime:meeting.endTime ?? "",
+    remindMinutes:meeting.remindMinutes ?? 0, scheduleVersion:meeting.scheduleVersion ?? 0,
     attendees: meeting.attendees,
     agenda: meeting.agenda,
   };
@@ -61,18 +65,22 @@ meetingRouter.post("/", async (req, res) => {
   }
 
   try {
-    const meeting = await Meeting.create({
-      owner: res.locals.user.id,
-      title: title.trim(),
-      date,
-      attendees: attendees.trim(),
-      agenda: agenda.trim(),
-    });
-
-    res.status(201).json({
-      meeting: toMeetingResponse(meeting),
-    });
-  } catch {
+    const plan = schedule(date,req.body);
+    if (!plan) return res.status(400).json({message:"Check the start and end times, reminder and repeat count."});
+    const owner=res.locals.user.id;
+    const records=plan.dates.map(day=>({
+      owner,title:title.trim(),date:day,attendees:attendees.trim(),agenda:agenda.trim(),
+      startTime:plan.startTime,endTime:plan.endTime,remindMinutes:plan.remindMinutes,
+    }));
+    // A failed series must not leave a partial set of meetings.
+    const created=await reserve(owner,plan,undefined,async session=>
+      session ? Meeting.insertMany(records,{session,ordered:true}) : [await Meeting.create(records[0])]);
+    const meetings=created.map(toMeetingResponse);
+    res.status(201).json({meeting:meetings[0],meetings});
+  } catch (error) {
+    if(error instanceof ScheduleConflict) return res.status(409).json({message:error.message});
+    if((error as {code?:number}).code===20)
+      return res.status(503).json({message:"Timed and repeating meetings require MongoDB Atlas or a replica set."});
     res.status(500).json({
       message: "Could not create the meeting.",
     });
@@ -123,7 +131,7 @@ meetingRouter.get("/", async (req, res) => {
           }
         : {}),
     })
-      .select("title date attendees agenda")
+      .select("title date attendees agenda startTime endTime remindMinutes scheduleVersion")
       .sort({ createdAt: -1 });
 
     res.setHeader("Cache-Control", "no-store");
@@ -701,29 +709,39 @@ meetingRouter.patch("/:meetingId", async (req, res) => {
     const existing = await Meeting.findOne({
       _id: meetingId,
       owner: res.locals.user.id,
-    }).select("title date attendees agenda");
+    }).select("title date attendees agenda startTime endTime remindMinutes scheduleVersion");
 
     if (!existing) {
       res.status(404).json({ message: "Meeting not found." });
       return;
     }
 
+    const plan=schedule(date,{
+      startTime:existing.startTime,endTime:existing.endTime,remindMinutes:existing.remindMinutes,
+      ...req.body,
+    },true);
+    if(!plan) return res.status(400).json({message:"Check the meeting times and reminder."});
+    const current=existing.scheduleVersion ?? 0;
+    if ((req.body.scheduleVersion ?? 0)!==current)
+      return res.status(409).json({message:"Meeting changed in another tab. Refresh before editing."});
+    const slotChanged=existing.date!==date || existing.startTime!==plan.startTime || existing.endTime!==plan.endTime;
     const changed =
       existing.title !== details.title ||
       existing.date !== details.date ||
       existing.attendees !== details.attendees ||
       existing.agenda !== details.agenda;
 
-    if (!changed) {
+    if (!changed && !slotChanged && existing.remindMinutes===plan.remindMinutes) {
       res.setHeader("Cache-Control", "no-store");
       res.json({ meeting: toMeetingResponse(existing) });
       return;
     }
 
-    const updated = await Meeting.findOneAndUpdate(
+    const updated = await reserve(res.locals.user.id,plan,meetingId,async session=>Meeting.findOneAndUpdate(
       {
         _id: meetingId,
         owner: res.locals.user.id,
+        ...editFilter("scheduleVersion",current),
         title: existing.title,
         date: existing.date,
         attendees: existing.attendees,
@@ -732,14 +750,17 @@ meetingRouter.patch("/:meetingId", async (req, res) => {
       {
         $set: {
           ...details,
-          minutesReviewedVersion: "",
+          startTime:plan.startTime,endTime:plan.endTime,remindMinutes:plan.remindMinutes,
+          scheduleVersion:current+1,
+          ...(changed || slotChanged ? {minutesReviewedVersion:""} : {}),
         },
       },
       {
-        new: true,
+        returnDocument: "after",
         runValidators: true,
+        session,
       },
-    );
+    ));
 
     if (!updated) {
       res.status(409).json({
@@ -751,7 +772,10 @@ meetingRouter.patch("/:meetingId", async (req, res) => {
 
     res.setHeader("Cache-Control", "no-store");
     res.json({ meeting: toMeetingResponse(updated) });
-  } catch {
+  } catch (error) {
+    if(error instanceof ScheduleConflict) return res.status(409).json({message:error.message});
+    if((error as {code?:number}).code===20)
+      return res.status(503).json({message:"Timed and repeating meetings require MongoDB Atlas or a replica set."});
     res.status(500).json({
       message: "Could not update meeting details.",
     });

@@ -2,6 +2,8 @@ import { Schema, model } from "mongoose";
 
 const userSchema = new Schema(
   {
+    calendarRevision: { type: Number, default: 0 },
+
     name: {
       type: String,
       required: true,

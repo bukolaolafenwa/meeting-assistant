@@ -136,9 +136,12 @@ function App() {
       throw new Error("The server returned invalid meeting data.");
     }
 
-    const savedMeeting = result.meeting;
+    const created:Meeting[] = result.meetings ?? [result.meeting];
+    if (!Array.isArray(created) || !created.length || !created.every(isMeeting)) {
+      throw new Error("Unexpected response. Refresh before retrying.");
+    }
 
-    setMeetings((previous) => [savedMeeting, ...previous]);
+    setMeetings((previous) => [...created, ...previous]);
   }
 
 

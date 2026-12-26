@@ -1,3 +1,4 @@
+import { meetingAlert } from "../services/schedule";
 import { Router } from "express";
 import { model, Schema } from "mongoose";
 import { Meeting } from "../models/Meeting";
@@ -30,6 +31,14 @@ notificationRouter.post("/", async (req,res) => {
       meetingId:String(m._id),title:m.title,id:a.id ?? "",task:a.task ?? "",
       owner:a.owner ?? "",due:a.due ?? "",status:a.status ?? "",
     })));
+    const now=Date.now();
+    const scheduled=await Meeting.find({owner,remindMinutes:{$gt:0},date:{
+      $gte:localDate("Africa/Lagos",new Date(now)), $lte:localDate("Africa/Lagos",new Date(now+86400000)),
+    }}).select("title date startTime endTime remindMinutes").lean();
+    for(const meeting of scheduled){
+      const alert=meetingAlert(meeting,now);
+      if(alert) tasks.push(alert);
+    }
     const before = saved?.state ?? emptyState();
     const state = reconcile(before,tasks,today,command);
     if (isDeepStrictEqual(before,state)) return res.json({...inbox(state),revision});

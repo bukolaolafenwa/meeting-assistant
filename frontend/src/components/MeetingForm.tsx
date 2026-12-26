@@ -1,13 +1,14 @@
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
-import type { Meeting } from "../types/meeting";
+import type { Meeting, MeetingDraft } from "../types/meeting";
 import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
 
 
 type MeetingFormProps = {
   onCreateMeeting: (
-    meeting: Omit<Meeting, "id">,
+    meeting: MeetingDraft,
   ) => Promise<void>;
+  defaultDate?: string;
   initialValues?: Omit<Meeting, "id">;
   onCancel?: () => void;
 };
@@ -15,10 +16,16 @@ type MeetingFormProps = {
 function MeetingForm({
   onCreateMeeting,
   initialValues,
+  defaultDate="",
   onCancel,
 }: MeetingFormProps) {
   const [title, setTitle] = useState(initialValues?.title ?? "");
-  const [date, setDate] = useState(initialValues?.date ?? "");
+  const [date, setDate] = useState(initialValues?.date ?? defaultDate);
+  const [startTime,setStart]=useState(initialValues?.startTime ?? "");
+  const [endTime,setEnd]=useState(initialValues?.endTime ?? "");
+  const [remindMinutes,setReminder]=useState(initialValues?.remindMinutes ?? 0);
+  const [repeat,setRepeat]=useState<NonNullable<MeetingDraft["repeat"]>>("none");
+  const [count,setCount]=useState("4");
   const [attendees, setAttendees] = useState(
     initialValues?.attendees ?? "",
   );
@@ -32,7 +39,9 @@ function MeetingForm({
 
 const hasChanges =
   title !== (initialValues?.title ?? "") ||
-  date !== (initialValues?.date ?? "") ||
+  date !== (initialValues?.date ?? defaultDate) ||
+  startTime !== (initialValues?.startTime ?? "") || endTime !== (initialValues?.endTime ?? "") ||
+  remindMinutes !== (initialValues?.remindMinutes ?? 0) || repeat !== "none" ||
   attendees !== (initialValues?.attendees ?? "") ||
   agenda !== (initialValues?.agenda ?? "");
 
@@ -58,6 +67,10 @@ function handleCancel() {
 
   if (savingRef.current || !title.trim() || !date) return;
 
+  if ((startTime || endTime) && (!startTime || !endTime || startTime>=endTime)) {
+    setError("Choose both times and an end later on the same day.");
+    return;
+  }
   savingRef.current = true;
   setIsSaving(true);
   setError("");
@@ -65,7 +78,9 @@ function handleCancel() {
   try {
     await onCreateMeeting({
       title: title.trim(),
-      date,
+      date, startTime, endTime, remindMinutes:startTime ? remindMinutes : 0,
+      scheduleVersion:initialValues?.scheduleVersion ?? 0,
+      ...(!isEditing ? {repeat,count:repeat==="none"?1:Number(count)} : {}),
       attendees: attendees.trim(),
       agenda: agenda.trim(),
     });
@@ -121,7 +136,7 @@ function handleCancel() {
 
           <input
             id="date"
-            type="date"
+            type="date" min="1000-01-01" max="9999-12-31"
             value={date}
             disabled={isSaving}
             onChange={(event) => setDate(event.target.value)}
@@ -129,6 +144,34 @@ function handleCancel() {
             className={inputClasses}
           />
         </div>
+
+        <fieldset disabled={isSaving} className="rounded-xl bg-slate-50 p-4">
+          <legend className="font-semibold">Schedule · Lagos (WAT, UTC+1)</legend>
+          <p className="mb-3 text-sm text-slate-600">Leave both times empty for a date-only meeting. Timed meetings must end the same day.</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label>Start time<input type="time" className={inputClasses} value={startTime}
+              onChange={e=>setStart(e.target.value)}/></label>
+            <label>End time<input type="time" className={inputClasses} value={endTime}
+              onChange={e=>setEnd(e.target.value)}/></label>
+            <label>Reminder<select className={inputClasses} disabled={!startTime} value={startTime?remindMinutes:0}
+              onChange={e=>setReminder(Number(e.target.value))}>
+              <option value={0}>Off</option>
+              {[5,10,15,30,60,1440].map(n=><option key={n} value={n}>{n===1440?"1 day":n===60?"1 hour":n+" minutes"} before</option>)}
+            </select></label>
+            {!isEditing && <label>Repeat<select value={repeat} className={inputClasses}
+              onChange={e=>setRepeat(e.target.value as typeof repeat)}>
+              <option value="none">Does not repeat</option><option value="daily">Daily</option>
+              <option value="weekly">Weekly</option><option value="fortnightly">Every two weeks</option>
+              <option value="monthly">Monthly</option>
+            </select></label>}
+            {repeat!=="none" && <label>Total meetings (including first)
+              <input type="number" required min="2" max="26" value={count} onChange={e=>setCount(e.target.value)} className={inputClasses}/>
+            </label>}
+          </div>
+          {repeat!=="none" && <p className="mt-3 text-sm text-slate-700">Creates {count} separate meetings. Edit each one individually.
+            {repeat==="monthly" && " Short months use their last day if needed."}</p>}
+          {startTime && remindMinutes>0 && <p className="mt-3 text-sm text-slate-600">Check the dashboard bell before the meeting starts. No invitations are sent.</p>}
+        </fieldset>
 
         <div>
           <label
@@ -182,7 +225,7 @@ function handleCancel() {
   ? "Saving meeting..."
   : isEditing
     ? "Save changes"
-    : "Create meeting"}
+    : repeat==="none" ? "Create meeting" : `Create ${count} meetings`}
 </button>
 
 {onCancel && (
