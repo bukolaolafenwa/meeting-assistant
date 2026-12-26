@@ -157,6 +157,38 @@ meetingRouter.get("/", async (req, res) => {
 //   }
 // });
 
+// One owner-scoped query. Keep recordings, transcripts and private notes out of the response.
+meetingRouter.get("/action-dashboard", async (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  const meetings = await Meeting.find({
+    owner: res.locals.user.id, "actions.0": { $exists: true },
+  }).select("title date actionVersion actions.id actions.task actions.owner actions.deadline actions.due actions.status").lean();
+  return res.json({ tasks: meetings.flatMap(meeting => meeting.actions.map(action => ({
+    meetingId: String(meeting._id), title: meeting.title, date: meeting.date,
+    version: meeting.actionVersion ?? 0, id: action.id, task: action.task,
+    owner: action.owner ?? "", deadline: action.deadline ?? "", due: action.due ?? "", status: action.status,
+  }))) });
+});
+
+// Use the same revision as the meeting editor. Only the selected status may change.
+meetingRouter.patch("/:meetingId/actions/:actionId/status", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const { meetingId, actionId } = req.params;
+  const { status, version } = req.body ?? {};
+  const check = editFilter("actionVersion", version);
+  if (!isValidObjectId(meetingId) || !/^[\w-]{1,64}$/.test(actionId) ||
+      !check || version === undefined || !["Open", "In progress", "Done"].includes(status)) {
+    return res.status(400).json({ message: "Invalid task, status or revision." });
+  }
+  const doc = await Meeting.findOneAndUpdate({
+    _id: meetingId, owner: res.locals.user.id, "actions.id": actionId, ...check,
+  }, {
+    $set: { "actions.$.status": status }, $inc: { actionVersion: 1 },
+  }, { returnDocument: "after", runValidators: true }).select("actionVersion");
+  if (!doc) return res.status(409).json({ message: "Refresh tasks before trying again." });
+  return res.json({ version: doc.actionVersion });
+});
+
 // Open a meeting only if it belongs to the signed-in user.
 meetingRouter.get("/:meetingId", async (req, res) => {
   const { meetingId } = req.params;
