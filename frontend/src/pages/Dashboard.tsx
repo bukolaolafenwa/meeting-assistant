@@ -1,3 +1,4 @@
+import RecordingMigration from "../components/RecordingMigration";
 import { useEffect, useState } from "react";
 import MeetingForm from "../components/MeetingForm";
 import MeetingCard from "../components/MeetingCard";
@@ -161,6 +162,7 @@ function Dashboard({
           {showForm ? "Close form" : "+ Create meeting"}
         </button>
       </header>
+      <RecordingMigration />
 
       {showForm && (
         <MeetingForm onCreateMeeting={handleCreateMeeting} />

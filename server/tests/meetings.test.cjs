@@ -56,6 +56,7 @@ test("authenticated multipart upload and review reject stale tabs", async t => {
   const url = "http://127.0.0.1:" + server.address().port;
   const id = "123456789012345678901234";
   const doc = { recordingRevision: 1, transcriptRevision: 1, transcript: "hello", minutesReviewedVersion: "old" };
+  t.mock.method(Meeting, "findOne", query=>({ select:()=>query.owner==="owner" && query._id===id ? doc : null }));
   t.mock.method(Meeting, "exists", async () => true);
   t.mock.method(Meeting, "findOneAndUpdate", (query, update, options) => ({
     select() {
