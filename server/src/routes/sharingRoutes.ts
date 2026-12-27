@@ -1,3 +1,4 @@
+import {Workspace} from "../models/Workspace";
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { Meeting } from "../models/Meeting";
@@ -26,7 +27,8 @@ sharingRouter.get("/:id/access",async(req,res)=>{
   const members=meeting.members??[];
   const users=await User.find({_id:{$in:members.map(m=>m.account)}}).select("email name").lean();
   const revision=meeting.recordingRevision??0;
-  res.json({version:meeting.sharingVersion??0,revision,recorded:!!meeting.audio,
+  const teams=await Workspace.find({owner:res.locals.user.id,meetings:meeting._id}).select("name").lean();
+  res.json({teams:teams.map(t=>t.name),version:meeting.sharingVersion??0,revision,recorded:!!meeting.audio,
     members:members.map(m=>{
       const user=users.find(u=>String(u._id)===String(m.account));
       return {id:String(m.account),name:user?.name??"Unavailable account",email:user?.email??"",
@@ -86,23 +88,49 @@ sharingRouter.get("/",async(_req,res)=>{
     owner:names.get(String(m.owner))??"Meeting owner",role:m.members.find(r=>String(r.account)===account)?.role}))});
 });
 
+// A workspace request must use that membership, never a different sharing route.
+async function scope(workspace:unknown,id:string,account:string,edit=false){
+  if(workspace===undefined) return {filter:memberFilter(account,edit),team:null,role:null};
+  if(!validId(workspace)) return null;
+  const team=await Workspace.findOne({_id:workspace,meetings:id,...memberFilter(account,edit)})
+    .select("members owner").lean();
+  const member=team?.members.find(m=>String(m.account)===account);
+  if(!team||!member||(edit&&member.role!=="Editor")) return null;
+  return {filter:{owner:team.owner},team:workspace,role:member.role};
+}
+
+async function saveShared(team:string|null,account:string,id:string,where:Record<string,unknown>,
+  update:{$set:Record<string,unknown>;$inc:Record<string,number>}){
+  if(!team) return Meeting.updateOne(where,update,{runValidators:true});
+  // Serialise against removals, demotions and unlinks without changing the roster version.
+  return Meeting.db.transaction(async session=>{
+    const guard=await Workspace.updateOne({_id:team,owner:String(where.owner),meetings:id,...memberFilter(account,true)},
+      {$inc:{editLock:1}},{session,timestamps:false});
+    if(!guard.matchedCount) return {matchedCount:0};
+    return Meeting.updateOne(where,update,{session,runValidators:true});
+  });
+}
+
 sharingRouter.get("/:id",async(req,res)=>{
   const account=res.locals.user.id;
-  const m=await Meeting.findOne({_id:req.params.id,...memberFilter(account)})
+  const access=await scope(req.query.workspace,req.params.id,account);
+  if(!access) return res.status(404).json(missing);
+  const m=await Meeting.findOne({_id:req.params.id,...access.filter})
     .select("members title date attendees agenda startTime endTime actions minutes minutesVersion minutesRevision minutesSourceTranscript transcript transcriptVersion transcriptRevision audio.size recordingRevision").lean();
-  const grant=m?.members.find(row=>String(row.account)===account);
+  const grant=access.role?{role:access.role,audioRevision:-1}:m?.members?.find(row=>String(row.account)===account);
   if(!m||!grant) return res.status(404).json(missing);
   const revision=m.recordingRevision??0;
   const transcript=(m.transcriptRevision??0)===revision?m.transcript??"":"";
   const minutes=(m.minutesRevision??0)===revision?m.minutes??"":"";
   res.json({id:String(m._id),title:m.title,date:m.date,attendees:m.attendees,agenda:m.agenda,
-    startTime:m.startTime,endTime:m.endTime,role:grant.role,audio:!!m.audio&&grant.audioRevision===revision,
+    startTime:m.startTime,endTime:m.endTime,role:grant.role,audio:!access.team&&!!m.audio&&grant.audioRevision===revision,
     revision,transcript,minutes,stale:!!minutes&&(m.minutesSourceTranscript??"")!==transcript,
     transcriptVersion:m.transcriptVersion??0,minutesVersion:m.minutesVersion??0,
     tasks:(m.actions??[]).map(({task,owner,due,deadline,status})=>({task,owner,due,deadline,status}))});
 });
 
 sharingRouter.get("/:id/audio/:revision",async(req,res)=>{
+  if(req.query.workspace!==undefined) return res.sendStatus(404);
   const revision=Number(req.params.revision);
   const match=revisionFilter(revision);
   if(!match) return res.sendStatus(404);
@@ -112,7 +140,9 @@ sharingRouter.get("/:id/audio/:revision",async(req,res)=>{
 });
 
 sharingRouter.get("/:id/actions",async(req,res)=>{
-  const m=await Meeting.findOne({_id:req.params.id,...memberFilter(res.locals.user.id,true)}).select("actions actionVersion");
+  const access=await scope(req.query.workspace,req.params.id,res.locals.user.id,true);
+  if(!access) return res.status(404).json(missing);
+  const m=await Meeting.findOne({_id:req.params.id,...access.filter}).select("actions actionVersion");
   if(!m) return res.status(404).json(missing);
   res.json({items:m.actions??[],version:m.actionVersion??0});
 });
@@ -123,8 +153,10 @@ sharingRouter.put("/:id/actions",async(req,res)=>{
   const parsed=parseActions(items);
   const check=editFilter("actionVersion",version);
   if(!parsed||version===undefined||!check) return res.status(400).json({message:"Check the task fields and version."});
-  const result=await Meeting.updateOne({_id:req.params.id,...memberFilter(res.locals.user.id,true),...check},
-    {$set:{actions:parsed},$inc:{actionVersion:1}},{runValidators:true});
+  const access=await scope(req.query.workspace,req.params.id,res.locals.user.id,true);
+  if(!access) return res.status(404).json(missing);
+  const result=await saveShared(access.team,res.locals.user.id,req.params.id,{_id:req.params.id,...access.filter,...check},
+    {$set:{actions:parsed},$inc:{actionVersion:1}});
   if(!result.matchedCount) return res.status(409).json(conflict);
   res.json({version:version+1});
 });
@@ -137,7 +169,9 @@ sharingRouter.put("/:id/text",async(req,res)=>{
   if(!match||!check||version===undefined||!["transcript","minutes"].includes(field)||
     typeof text!=="string"||text.length>100000||!text.trim())
     return res.status(400).json({message:"Supply non-empty text up to 100,000 characters and current versions."});
-  const where={_id:req.params.id,...memberFilter(res.locals.user.id,true),...match,...check};
+  const access=await scope(req.query.workspace,req.params.id,res.locals.user.id,true);
+  if(!access) return res.status(404).json(missing);
+  const where={_id:req.params.id,...access.filter,...match,...check};
   // Keep owner bookmarks, timestamps, speaker labels and original audio intact.
   let changes:Record<string,unknown>={transcript:text,transcriptRevision:revision,cleanupPending:false,minutesReviewedVersion:""};
   if(field==="minutes"){
@@ -148,7 +182,7 @@ sharingRouter.put("/:id/text",async(req,res)=>{
     if(!doc||(doc.transcriptRevision??0)!==revision) return res.status(409).json(conflict);
     changes={minutes:text,minutesRevision:revision,minutesSourceTranscript:doc.transcript??"",minutesReviewedVersion:""};
   }
-  const result=await Meeting.updateOne(where,{$set:changes,$inc:{[counter]:1}},{runValidators:true});
+  const result=await saveShared(access.team,res.locals.user.id,req.params.id,where,{$set:changes,$inc:{[counter]:1}});
   if(!result.matchedCount) return res.status(409).json(conflict);
   res.json({version:version+1});
 });

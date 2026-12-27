@@ -1,3 +1,4 @@
+import Workspaces from "../components/Workspaces";
 import {SharedList, SharedMeeting} from "../components/Sharing";
 import MeetingAnalytics from "../components/MeetingAnalytics";
 import GlobalSearch from "../components/GlobalSearch";
@@ -28,6 +29,7 @@ function Dashboard({
   onCreateMeeting,
   onOpenMeeting,
 }: DashboardProps) {
+  const [workspace,setWorkspace]=useState("");
   const [sharedId,setSharedId]=useState("");
   const [defaultDate,setDefaultDate]=useState("");
   const [created,setCreated]=useState("");
@@ -47,7 +49,7 @@ function Dashboard({
     if (!showForm || window.confirm("Leave the form and discard the unsaved meeting?")) onOpenMeeting(id);
   }
 
-  if(sharedId) return <SharedMeeting key={sharedId} id={sharedId} onBack={()=>setSharedId("")}/>;
+  if(sharedId) return <SharedMeeting key={sharedId} id={sharedId} workspace={workspace||undefined} onBack={()=>setSharedId("")}/>;
   return (
     <>
       <header className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
@@ -76,7 +78,9 @@ function Dashboard({
           + Create meeting
         </button>
       </header>
-      {!showForm && <SharedList onOpen={id=>{setSharedId(id);window.scrollTo(0,0)}}/>}
+      {!showForm && <Workspaces meetings={meetings} selected={workspace} select={setWorkspace}
+        open={(id,owned)=>{if(owned) openMeeting(id);else setSharedId(id);window.scrollTo(0,0)}}/>}
+      {!showForm && <SharedList onOpen={id=>{setWorkspace("");setSharedId(id);window.scrollTo(0,0)}}/>}
       {!showForm && <GlobalSearch state={search} setState={setSearch} ids={new Set(meetings.map(m=>m.id))} onOpen={onOpenMeeting}/>}
       {created && <p role="status" className="mt-3 break-words text-emerald-800">{created}</p>}
       {showForm ? (

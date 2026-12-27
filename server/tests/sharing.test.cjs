@@ -22,7 +22,25 @@ async function fixture(t){
     actions:[],segments:[{text:"Draft",start:0,end:3,bookmarked:true}],audio:{size:3,filename:"secret.webm",originalName:"original",mimeType:"audio/webm"},
     audioHistory:[{revision:4}],recapText:"private"}
   const mock=(obj,key,fn)=>t.mock.method(obj,key,fn)
-  for(const [model,rows] of [[Meeting,[doc]],[User,users]]){
+  const {Workspace}=require("../dist/models/Workspace")
+  const teams=[]
+  mock(Workspace.collection,"insertOne",async data=>{
+    teams.push(data);return {insertedId:data._id}
+  })
+  mock(Workspace.collection,"updateOne",async(q,u)=>{
+    const row=teams.find(sift(q))
+    if(!row)return {matchedCount:0}
+    Object.assign(row,u.$set)
+    for(const [k,v] of Object.entries(u.$inc??{}))row[k]=(row[k]??0)+v
+    return {matchedCount:1}
+  })
+  mock(Workspace.collection,"deleteOne",async q=>{
+    const i=teams.findIndex(sift(q))
+    if(i<0)return {deletedCount:0}
+    teams.splice(i,1);return {deletedCount:1}
+  })
+  mock(Meeting.db,"transaction",async work=>work(null))
+  for(const [model,rows] of [[Meeting,[doc]],[User,users],[Workspace,teams]]){
     mock(model.collection,"findOne",async q=>rows.find(sift(q))??null)
     mock(model.collection,"find",q=>({toArray:async()=>rows.filter(sift(q))}))
   }
@@ -38,18 +56,20 @@ async function fixture(t){
   const sessions=users.map(u=>({_id:uid(),userId:u._id,tokenHash:hashSessionToken(String(u._id).padEnd(64,"0")),expiresAt:new Date(Date.now()+600000)}))
   mock(Session.collection,"findOne",async q=>sessions.find(sift(q))??null)
   const app=express()
-  app.use(express.json(),require("cookie-parser")(),require("../dist/routes/sharingRoutes").sharingRouter)
+  app.use(express.json(),require("cookie-parser")())
+  app.use("/teams",require("../dist/routes/workspaceRoutes").workspaceRouter)
+  app.use(require("../dist/routes/sharingRoutes").sharingRouter)
   const server=app.listen(0,"127.0.0.1")
   t.after(()=>server.close())
   await once(server,"listening")
   async function request(account,url,body){
     const response=await fetch("http://127.0.0.1:"+server.address().port+url,{
-      method:body?"PUT":"GET",headers:{cookie:SESSION_COOKIE+"="+account.padEnd(64,"0"),"content-type":"application/json"},body:JSON.stringify(body)})
+      method:body?(url==="/teams"?"POST":"PUT"):"GET",headers:{cookie:SESSION_COOKIE+"="+account.padEnd(64,"0"),"content-type":"application/json"},body:JSON.stringify(body)})
     const raw=await response.text()
     const data=raw.startsWith("{")?JSON.parse(raw):{}
     return {code:response.status,raw,data}
   }
-  return {doc,request}
+  return {doc,request,teams}
 }
 
 test("unauthenticated sharing requests are rejected by the real middleware",async t=>{
@@ -126,4 +146,89 @@ test("edits preserve timestamps and reject stale saves, demotion and revoked acc
   assert.equal((await request(owner,access,{operation:"remove",account:editor,version:2})).code,200)
   assert.equal((await request(editor,path)).code,404)
   assert.equal((await request(editor,"/")).data.meetings.length,0)
+})
+
+async function workspace(t){
+  const f=await fixture(t)
+  const created=await f.request(owner,"/teams",{name:" Review   team "})
+  assert.equal(created.code,201)
+  const team="/teams/"+created.data.id
+  const url=(suffix="")=>path+suffix+"?workspace="+created.data.id
+  const change=(version,operation,fields={})=>f.request(owner,team,{version,operation,...fields})
+  return {...f,team,url,change}
+}
+
+test("only owners manage teams and link owned meetings, and only owners see emails",async t=>{
+  const {request,team,change}=await workspace(t)
+  assert.equal((await request(other,team)).code,404)
+  assert.equal((await request(owner,team)).data.name,"Review team")
+  assert.equal((await change(0,"link",{meeting:other})).code,404)
+  assert.equal((await change(0,"add",{role:"Owner",email:"viewer@example.org"})).code,400)
+  assert.equal((await change(0,"add",{role:"Viewer",email:"owner@example.org"})).code,400)
+  assert.equal((await change(0,"add",{role:"Viewer",email:"VIEWER@example.org"})).code,200)
+  assert.equal((await change(1,"add",{role:"Viewer",email:"viewer@example.org"})).code,409)
+  assert.equal((await change(0,"rename",{name:"Old tab"})).code,409)
+  assert.equal((await request(viewer,team,{version:1,operation:"role",account:viewer,role:"Editor"})).code,404)
+  assert.equal((await request(viewer,team,{version:1,operation:"delete"})).code,404)
+  assert.equal((await change(1,"link",{meeting:id})).code,200)
+  assert.equal((await change(2,"link",{meeting:id})).code,409)
+  const r=await request(viewer,team)
+  assert.equal(r.data.meetings.length,1)
+  assert.doesNotMatch(r.raw,/@example|secret|private/)
+  assert.equal((await request(viewer,"/teams")).data.teams[0].role,"Viewer")
+  assert.equal((await change(2,"rename",{name:"Updated"})).code,200)
+  assert.deepEqual((await request(owner,access)).data.teams,["Updated"])
+})
+
+test("team roles apply to linked meetings only and never include audio",async t=>{
+  const {doc,request,url,change}=await workspace(t)
+  await change(0,"add",{role:"Viewer",email:"viewer@example.org"})
+  assert.equal((await request(viewer,url())).code,404)
+  await change(1,"link",{meeting:id})
+  assert.equal((await request(viewer,url())).data.role,"Viewer")
+  assert.equal((await request(viewer,path)).code,404)
+  assert.equal((await request(viewer,url("/text"),text)).code,404)
+  assert.equal((await request(other,url())).code,404)
+  await change(2,"role",{role:"Editor",account:viewer})
+  assert.equal((await request(viewer,url("/audio/0"))).code,404)
+  assert.equal((await request(viewer,url())).data.audio,false)
+  assert.equal((await request(viewer,url("/text"),text)).code,200)
+  assert.equal(doc.transcript,text.text)
+  assert.equal((await request(viewer,url("/text"),text)).code,409)
+  assert.equal((await request(viewer,url("/text"),{...text,field:"minutes",transcriptVersion:1})).code,200)
+  assert.equal((await request(viewer,url("/actions"),{version:0,items:[]})).code,200)
+  await change(3,"role",{role:"Viewer",account:viewer})
+  assert.equal((await request(viewer,url("/actions"),{version:1,items:[]})).code,404)
+  await change(4,"remove",{account:viewer})
+  assert.equal((await request(viewer,url())).code,404)
+})
+
+test("revocation between scope check and write prevents the stale editor update",async t=>{
+  const {doc,request,url,change,teams}=await workspace(t)
+  await change(0,"link",{meeting:id})
+  await change(1,"add",{role:"Editor",email:"editor@example.org"})
+  Meeting.db.transaction.mock.mockImplementation(async work=>{
+    teams[0].members=[]
+    return work(null)
+  })
+  assert.equal((await request(editor,url("/text"),text)).code,409)
+  assert.equal(doc.transcript,"Draft")
+})
+
+test("unlink, leave and delete preserve the original and independent direct access",async t=>{
+  const {request,url,team,change,doc}=await workspace(t)
+  await request(owner,access,add("Viewer",0,true))
+  await change(0,"link",{meeting:id})
+  await change(1,"add",{role:"Editor",email:"viewer@example.org"})
+  assert.equal((await request(viewer,url())).data.role,"Editor")
+  assert.equal((await request(viewer,path)).data.role,"Viewer")
+  assert.equal((await change(2,"unlink",{meeting:id})).code,200)
+  assert.equal((await request(viewer,url())).code,404)
+  await change(3,"link",{meeting:id})
+  assert.equal((await request(viewer,team,{operation:"leave",version:4})).code,200)
+  assert.equal((await request(viewer,team)).code,404)
+  assert.equal((await change(5,"delete")).code,200)
+  assert.equal((await request(owner,team)).code,404)
+  assert.equal((await request(viewer,path)).data.audio,true)
+  assert.equal(doc.title,"Weekly review")
 })
