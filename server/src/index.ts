@@ -1,3 +1,4 @@
+import { workspaceRouter } from "./routes/workspaceRoutes";
 import { sharingRouter } from "./routes/sharingRoutes";
 import { analyticsRouter } from "./routes/analyticsRoutes";
 import "dotenv/config";
@@ -72,6 +73,7 @@ app.use("/api/search", searchRouter);
 app.use("/api/analytics", analyticsRouter);
 app.use("/api/usage", usageRouter);
 app.use("/api/questions", questionRouter);
+app.use("/api/workspaces", workspaceRouter);
 app.use("/api/sharing", sharingRouter);
 app.use("/api/meetings", meetingRouter);
 app.use("/api/audio", requireAuth);

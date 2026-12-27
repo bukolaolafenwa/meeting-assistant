@@ -6,7 +6,7 @@ import "./sharing.css"
 
 type Role="Viewer"|"Editor"
 type Member={id:string;name:string;email:string;role:Role;audio:boolean}
-type Access={version:number;revision:number;recorded:boolean;members:Member[]}
+type Access={teams:string[];version:number;revision:number;recorded:boolean;members:Member[]}
 type Summary={id:string;title:string;owner:string;date:string;role:Role}
 type Shared=Omit<Summary,"owner">&{
   attendees:string;agenda:string;startTime?:string;endTime?:string;audio:boolean;revision:number
@@ -77,7 +77,8 @@ export function ShareMeeting({id}:{id:string}){
     <p role="status" className="text-emerald-800">{busy?"Updating…":notice}</p>
     {error&&<p role="alert" className="text-red-700">{error}</p>}
     {data&&<fieldset disabled={busy} key={data.version+"-"+data.revision} className="min-w-0">
-      <h3>{data.members.length?"People with access ("+data.members.length+")":"Private · Only you"}</h3>
+      {!!data.teams?.length&&<p className="mt-3 rounded-lg bg-indigo-50 p-3">Shared through {data.teams.join(", ")}. Manage workspace access separately under Team workspaces.</p>}
+      <h3>{data.members.length?"Direct access ("+data.members.length+")":data.teams?.length?"No direct shares":"Private · Only you"}</h3>
       {data.recorded&&<p>Current audio · Version {data.revision}</p>}
       {data.members.map(m=><Permissions key={m.id} person={m} recorded={data.recorded} save={refresh}/>)}
       <h3>Add a person</h3>
@@ -112,7 +113,7 @@ export function SharedList({onOpen}:{onOpen:(id:string)=>void}){
   </details>
 }
 
-function Content({initial}:{initial:Shared}){
+function Content({initial,workspace}:{initial:Shared;workspace?:string}){
   const [doc,setDoc]=useState(initial)
   const [minutes,setMinutes]=useState(initial.minutes)
   const [transcript,setTranscript]=useState(initial.transcript)
@@ -128,7 +129,7 @@ function Content({initial}:{initial:Shared}){
     if(!confirm(field==="minutes"?"Save this draft against the current transcript? The owner must review it again.":"Update the shared transcript? Existing timestamps stay unchanged. Check the minutes afterwards."))return
     setSaving(true);setError("");setNotice("")
     try{
-      const result=await api<{version:number}>("/"+doc.id+"/text",{field,text,version:doc[counter],
+      const result=await api<{version:number}>("/"+doc.id+"/text"+(workspace?"?workspace="+encodeURIComponent(workspace):""),{field,text,version:doc[counter],
         transcriptVersion:doc.transcriptVersion,revision:doc.revision})
       setDoc({...doc,[counter]:result.version,[field]:text,stale:field==="transcript"&&!!doc.minutes})
       setNotice(field==="minutes"?"Draft minutes saved.":"Transcript saved.")
@@ -163,7 +164,7 @@ function Content({initial}:{initial:Shared}){
       <p role="status" className="text-emerald-800">{saving?"Saving…":notice}</p>
     </section>
     <div className="mt-5 rounded-2xl bg-white p-5 shadow-sm">
-      {editable?<ActionTracker shared meetingId={doc.id} meetingDate={doc.date} attendees={doc.attendees}
+      {editable?<ActionTracker shared workspace={workspace} meetingId={doc.id} meetingDate={doc.date} attendees={doc.attendees}
         minutes={doc.stale?"":doc.minutes} passages={[]}/>:<>
         <h2 className="text-xl font-semibold">Action items</h2>
         {!doc.tasks.length&&<p>No tasks yet.</p>}
@@ -175,7 +176,7 @@ function Content({initial}:{initial:Shared}){
   </>
 }
 
-export function SharedMeeting({id,onBack}:{id:string;onBack:()=>void}){
+export function SharedMeeting({id,onBack,workspace}:{id:string;onBack:()=>void;workspace?:string}){
   const registry=useContext(UnsavedChangesContext)
   const [attempt,setAttempt]=useState(0)
   const [doc,setDoc]=useState<Shared>()
@@ -185,17 +186,17 @@ export function SharedMeeting({id,onBack}:{id:string;onBack:()=>void}){
     const warn=(e:BeforeUnloadEvent)=>{if(Array.from(registry?.values()??[]).some(Boolean)){e.preventDefault();e.returnValue=""}}
     window.addEventListener("beforeunload",warn)
     const ctrl=new AbortController()
-    api<Shared>("/"+id,undefined,ctrl.signal).then(result=>{
+    api<Shared>("/"+id+(workspace?"?workspace="+encodeURIComponent(workspace):""),undefined,ctrl.signal).then(result=>{
       if(!ctrl.signal.aborted){setDoc(result);setState("")}
     }).catch(e=>{if(!ctrl.signal.aborted)setState(message(e))})
     return ()=>{ctrl.abort();window.removeEventListener("beforeunload",warn)}
-  },[id,attempt,registry])
+  },[id,attempt,registry,workspace])
   return <>
     <div className="flex gap-3 flex-wrap justify-between font-semibold text-indigo-700">
-      <button onClick={()=>{if(safe())onBack()}}>← Back to meetings</button>
+      <button onClick={()=>{if(safe())onBack()}}>← Back to {workspace?"workspace":"meetings"}</button>
       <button onClick={()=>{if(safe()){setDoc(undefined);setState("Loading…");setAttempt(n=>n+1)}}}>Refresh meeting</button>
     </div>
     {state&&<p role="status" className="mt-5">{state}</p>}
-    {doc&&<Content initial={doc}/>}
+    {doc&&<Content initial={doc} workspace={workspace}/>}
   </>
 }

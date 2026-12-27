@@ -14,3 +14,8 @@
 .sharing button.remove {color:#be123c}
 .sharing button:disabled {opacity:.5;cursor:default}
 .sharing .badge {background:#eef2ff;color:#3730a3;font-size:.85rem;font-weight:600;padding:.3rem .65rem;border-radius:1rem}
+.workspaces input:not([type]) {background:white;border:1px solid #cbd5e1;border-radius:.55rem;padding:.55rem .75rem;min-width:0;width:100%;font-size:.92rem}
+.workspaces .team {display:grid;gap:.2rem;text-align:left;padding:1rem;overflow-wrap:anywhere}
+.workspaces .team span {font-size:.85rem;font-weight:400;color:#475569}
+.workspaces .team[aria-pressed=true] {border-color:#4f46e5;background:#eef2ff;box-shadow:inset 3px 0 #4f46e5}
+.workspaces .grant label.grow {grid-template-columns:minmax(0,1fr)}
