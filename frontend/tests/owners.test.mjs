@@ -18,3 +18,8 @@ test("owner changes preserve other fields, avoid partial matches and apply once"
   assert.deepEqual(result[0],{...tasks[0],owner:"Ben"});
   assert.equal(tasks[0].owner,"Ada");
 });
+
+test("speaker renames leave linked accounts unchanged",()=>{
+  const items=[{owner:"Ada",assignee:"account"},{owner:"Ada",linked:true},{owner:"Ada"}]
+  assert.deepEqual(updateOwners(items,new Map([["Ada","Lara"]])).map(t=>t.owner),["Ada","Ada","Lara"])
+})

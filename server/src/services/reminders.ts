@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 
-export const kinds = ["overdue", "today", "tomorrow", "upcoming", "meeting"] as const;
+export const kinds = ["assigned", "overdue", "today", "tomorrow", "upcoming", "meeting"] as const;
 type Kind = typeof kinds[number];
 type Task = {
-  meetingTime?: string; meetingId: string; title: string; id: string; task: string; owner: string; due: string; status: string;
+  assignmentId?:string; meetingTime?: string; meetingId: string; title: string; id: string; task: string; owner: string; due: string; status: string;
 };
 export type Reminder = Omit<Task, "status"> & {
   key: string; kind: Kind; firstSeen: string; read: boolean; dismissed: boolean;
@@ -14,7 +14,7 @@ export type State = {
   history: Reminder[];
 };
 export function emptyState(): State {
-  return {enabled:{overdue:true, today:true, tomorrow:true, upcoming:true, meeting:true},current:[],history:[]};
+  return {enabled:{assigned:true,overdue:true, today:true, tomorrow:true, upcoming:true, meeting:true},current:[],history:[]};
 }
 
 export function localDate(zone: unknown, now = new Date()) {
@@ -52,18 +52,21 @@ export function parseCommand(body: Record<string,unknown>): Command | null {
   return null;
 }
 
-const identity = (r: Pick<Reminder,"meetingId"|"id"|"due"|"kind">) =>
-  JSON.stringify([r.meetingId,r.id,r.due,r.kind]);
+const identity = (r: Pick<Reminder,"assignmentId"|"meetingId"|"id"|"due"|"kind">) =>
+  JSON.stringify([r.meetingId,r.id,r.due,r.kind,r.assignmentId]);
 
 export function reconcile(previous: State, tasks: Task[], today: string, command: Command): State {
   const enabled = {...emptyState().enabled,...previous.enabled};
   if (command.action === "preference") enabled[command.kind] = command.enabled;
-  const pending = new Map(previous.current.map(row=>[identity(row),row]));
+  // Drop reminders, including dismissed history, when access or assignment ends.
+  const activeLinks=new Set(tasks.map(t=>t.assignmentId).filter(Boolean));
+  const visible=(r:Reminder)=>!r.assignmentId||activeLinks.has(r.assignmentId);
+  const pending = new Map(previous.current.filter(visible).map(row=>[identity(row),row]));
   const current: Reminder[] = [];
-  const history = [...previous.history];
+  const history = previous.history.filter(visible);
   for (const task of tasks) {
     if (task.status === "Done") continue;
-    const kind = task.meetingTime ? "meeting" : stage(task.due,today);
+    const kind = task.meetingTime ? "meeting" : stage(task.due,today) ?? (task.assignmentId ? "assigned" : undefined);
     if (!kind) continue;
     const ref = identity({...task,kind});
     const prior = pending.get(ref);
@@ -71,6 +74,7 @@ export function reconcile(previous: State, tasks: Task[], today: string, command
     // Keep existing read/dismiss state while a category is muted.
     if (!enabled[kind] && !prior) continue;
     const row: Reminder = {
+      ...(task.assignmentId ? {assignmentId:task.assignmentId} : {}),
       ...(task.meetingTime ? {meetingTime:task.meetingTime} : {}),
       meetingId:task.meetingId, title:task.title, id:task.id, task:task.task,
       owner:task.owner, due:task.due, kind, key:prior?.key ?? randomUUID(),

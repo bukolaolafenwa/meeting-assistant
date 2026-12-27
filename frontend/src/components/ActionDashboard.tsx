@@ -1,4 +1,5 @@
 import type { Meeting } from "../types/meeting";
+import AssignedTasks from "./AssignedTasks";
 import NotificationCenter from "./NotificationCenter";
 import { useEffect, useState } from "react";
 import { API_URL } from "../api";
@@ -11,6 +12,7 @@ const pageSize = 5;
 const base = API_URL + "/api/meetings";
 
 export default function ActionDashboard({onOpenMeeting,schedule}: {schedule?:Meeting[]; onOpenMeeting: (id: string) => void}) {
+  const [target,setTarget]=useState<{id:string}>();
   const [rows, setRows] = useState<Row[]>([]);
   const [today, setToday] = useState(localDay);
   const [view, setView] = useState<View>("All");
@@ -86,7 +88,8 @@ export default function ActionDashboard({onOpenMeeting,schedule}: {schedule?:Mee
   const totals = ownerSummary(rows, today, owner);
 
   return <>
-    <NotificationCenter schedule={schedule} tasks={rows} onOpenMeeting={onOpenMeeting}/>
+    <NotificationCenter schedule={schedule} tasks={rows} onOpenMeeting={onOpenMeeting} onAssigned={id=>setTarget({id})}/>
+    <AssignedTasks target={target} onChange={()=>setReload(n=>n+1)} ownerTasks={rows}/>
     <section aria-label="Action items across meetings" className="mt-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div>

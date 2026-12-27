@@ -20,8 +20,9 @@ export function renamedGroups(before: Passage[], after: Passage[]) {
   return changes;
 }
 
-export function updateOwners<T extends {owner:string}>(items:T[], changes:Map<string,string>) {
+export function updateOwners<T extends {owner:string;assignee?:string;linked?:boolean}>(items:T[], changes:Map<string,string>) {
   return items.map(item=>{
+    if(item.assignee||item.linked)return item;
     const owner = changes.get(item.owner.trim());
     return owner ? {...item,owner} : item;
   });

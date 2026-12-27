@@ -57,6 +57,7 @@ async function fixture(t){
   mock(Session.collection,"findOne",async q=>sessions.find(sift(q))??null)
   const app=express()
   app.use(express.json(),require("cookie-parser")())
+  app.use("/assignments",require("../dist/routes/assignmentRoutes").assignmentRouter)
   app.use("/teams",require("../dist/routes/workspaceRoutes").workspaceRouter)
   app.use(require("../dist/routes/sharingRoutes").sharingRouter)
   const server=app.listen(0,"127.0.0.1")
@@ -64,7 +65,7 @@ async function fixture(t){
   await once(server,"listening")
   async function request(account,url,body){
     const response=await fetch("http://127.0.0.1:"+server.address().port+url,{
-      method:body?(url==="/teams"?"POST":"PUT"):"GET",headers:{cookie:SESSION_COOKIE+"="+account.padEnd(64,"0"),"content-type":"application/json"},body:JSON.stringify(body)})
+      method:body?url.startsWith("/assignments/")?"PATCH":(url==="/teams"?"POST":"PUT"):"GET",headers:{cookie:SESSION_COOKIE+"="+account.padEnd(64,"0"),"content-type":"application/json"},body:JSON.stringify(body)})
     const raw=await response.text()
     const data=raw.startsWith("{")?JSON.parse(raw):{}
     return {code:response.status,raw,data}
@@ -231,4 +232,77 @@ test("unlink, leave and delete preserve the original and independent direct acce
   assert.equal((await request(owner,team)).code,404)
   assert.equal((await request(viewer,path)).data.audio,true)
   assert.equal(doc.title,"Weekly review")
+})
+
+const assigned="/assignments"
+const assignUrl=assigned+path+"/one"
+const assign=(assignee,version)=>({operation:"assign",version,assignee})
+const checkStatus=(assignmentId,version)=>({operation:"status",version,status:"Done",assignmentId})
+function seedTasks(doc){
+  doc.actions=["one","two"].map(id=>({id,task:"Check "+id,owner:"Viewer",due:"",deadline:"Tomorrow",status:"Open"}))
+}
+
+test("a typed name grants nothing, only the owner can link, a viewer updates only their task",async t=>{
+  const {doc,request}=await fixture(t)
+  seedTasks(doc)
+  await request(owner,access,add("Viewer",0))
+  assert.equal((await request(viewer,assigned)).data.items.length,0)
+  assert.equal((await request(viewer,assigned+path)).code,404)
+  assert.equal((await request(viewer,assignUrl,assign(viewer,0))).code,404)
+  assert.equal((await request(owner,assignUrl,assign(other,0))).code,403)
+  const roster=(await request(owner,assigned+path)).data.people
+  assert.deepEqual(roster.map(p=>p.id).sort(),[owner,viewer].sort())
+  const response=await request(owner,assignUrl,assign(viewer,0))
+  assert.equal(response.code,200)
+  const result=await request(viewer,assigned)
+  assert.equal(result.data.items.length,1)
+  assert.doesNotMatch(result.raw,/secret|Check two|@example|transcript|minutes/)
+  const {assignmentId}=result.data.items[0]
+  const update=checkStatus(assignmentId,1)
+  assert.equal((await request(other,assignUrl,update)).code,404)
+  assert.equal((await request(viewer,assigned+path+"/two",update)).code,404)
+  assert.equal((await request(viewer,assignUrl,{...update,status:"bad"})).code,400)
+  assert.equal((await request(viewer,assignUrl,{...update,task:"changed",owner:"Other"})).code,200)
+  assert.equal(doc.actions[0].status,"Done")
+  assert.equal(doc.actions[0].task,"Check one")
+  assert.equal(doc.actions[0].owner,"Viewer")
+  assert.equal((await request(viewer,assignUrl,update)).code,409)
+  assert.equal((await request(owner,assignUrl,assign(owner,2))).code,200)
+  assert.equal((await request(viewer,assigned)).data.items.length,0)
+  assert.equal((await request(owner,assigned)).data.items[0].own,true)
+  assert.equal((await request(owner,assignUrl,assign("",3))).code,200)
+  assert.equal((await request(owner,assigned)).data.items.length,0)
+})
+
+test("workspace assignments require continued membership and direct access remains independent",async t=>{
+  const {doc,request,change}=await workspace(t)
+  seedTasks(doc)
+  await change(0,"add",{role:"Viewer",email:"viewer@example.org"})
+  await change(1,"link",{meeting:id})
+  assert.equal((await request(owner,assignUrl,assign(viewer,0))).code,200)
+  const {assignmentId}=(await request(viewer,assigned)).data.items[0]
+  assert.equal((await request(viewer,assignUrl,checkStatus(assignmentId,1))).code,200)
+  await change(2,"remove",{account:viewer})
+  assert.equal((await request(viewer,assigned)).data.items.length,0)
+  assert.equal((await request(viewer,assignUrl,checkStatus(assignmentId,2))).code,409)
+  await request(owner,access,add("Viewer",0))
+  assert.equal((await request(viewer,assigned)).data.items.length,1)
+  await request(owner,access,{operation:"remove",account:viewer,version:1})
+  assert.equal((await request(viewer,assigned)).data.items.length,0)
+})
+
+test("editors cannot forge, transfer or erase an account link on a retained task",async t=>{
+  const {doc,request}=await fixture(t)
+  seedTasks(doc)
+  await request(owner,access,add("Viewer",0))
+  await request(owner,access,add("Editor",1))
+  await request(owner,assignUrl,assign(viewer,0))
+  const current=await request(editor,path+"/actions")
+  assert.equal(current.data.items[0].linked,true)
+  assert.ok(!current.raw.includes(viewer))
+  const items=current.data.items.map(a=>({...a,owner:"Fake",assignee:other,assignmentId:"fake"}))
+  assert.equal((await request(editor,path+"/actions",{items,version:1})).code,200)
+  assert.equal(doc.actions[0].assignee,viewer)
+  assert.equal(doc.actions[0].owner,"Viewer")
+  assert.equal(doc.actions[1].assignee,undefined)
 })

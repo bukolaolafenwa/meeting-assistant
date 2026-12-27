@@ -4,7 +4,7 @@ import { rateLimit } from "express-rate-limit";
 import { Meeting } from "../models/Meeting";
 import { User } from "../models/User";
 import { requireAuth } from "../middleware/requireAuth";
-import { parseActions } from "../services/actions";
+import { keepAssignments, parseActions } from "../services/actions";
 import { revisionFilter, editFilter } from "../services/recording";
 import { sendAudio } from "./audioRoutes";
 
@@ -144,7 +144,10 @@ sharingRouter.get("/:id/actions",async(req,res)=>{
   if(!access) return res.status(404).json(missing);
   const m=await Meeting.findOne({_id:req.params.id,...access.filter}).select("actions actionVersion");
   if(!m) return res.status(404).json(missing);
-  res.json({items:m.actions??[],version:m.actionVersion??0});
+  res.json({items:(m.actions??[]).map(a=>{
+    const {assignee,assignmentId,...task}=a.toObject();
+    return assignee?{...task,linked:true}:task;
+  }),version:m.actionVersion??0});
 });
 
 // Check role and version in the actual write, even if the editor had access when the page opened.
@@ -155,8 +158,11 @@ sharingRouter.put("/:id/actions",async(req,res)=>{
   if(!parsed||version===undefined||!check) return res.status(400).json({message:"Check the task fields and version."});
   const access=await scope(req.query.workspace,req.params.id,res.locals.user.id,true);
   if(!access) return res.status(404).json(missing);
-  const result=await saveShared(access.team,res.locals.user.id,req.params.id,{_id:req.params.id,...access.filter,...check},
-    {$set:{actions:parsed},$inc:{actionVersion:1}});
+  const where={_id:req.params.id,...access.filter,...check};
+  const before=await Meeting.findOne(where).select("actions").lean();
+  if(!before) return res.status(409).json(conflict);
+  const result=await saveShared(access.team,res.locals.user.id,req.params.id,where,
+    {$set:{actions:keepAssignments(parsed,before.actions??[])},$inc:{actionVersion:1}});
   if(!result.matchedCount) return res.status(409).json(conflict);
   res.json({version:version+1});
 });

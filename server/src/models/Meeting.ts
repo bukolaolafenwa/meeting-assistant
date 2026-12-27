@@ -77,7 +77,7 @@ const meetingSchema = new Schema(
     actionVersion: { type: Number, default: 0 },
     actions: {
       type: [new Schema({ id: String, task: String, owner: String, deadline: String,
-        due: String, manualCreatedOn: String, status: String }, { _id: false, id: false })],
+        due: String, manualCreatedOn: String, status: String, assignee: String, assignmentId: String }, { _id: false, id: false })],
       default: [],
     },
     transcriptVersion: { type: Number, default: 0 },
@@ -149,5 +149,6 @@ recapLanguage: {
   { timestamps: true },
 );
 
+meetingSchema.index({"actions.assignee":1},{sparse:true});
 meetingSchema.index({"members.account":1,date:-1});
 export const Meeting = model("Meeting", meetingSchema);
