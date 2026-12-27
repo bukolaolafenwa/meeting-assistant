@@ -116,7 +116,7 @@ audioRouter.get("/:meetingId/history", requireOwnedMeeting, async (req,res)=>{
   res.json({mode:mode(),current:doc.recordingRevision,entries});
 });
 
-async function sendAudio(audio:AudioRef,res:import("express").Response) {
+export async function sendAudio(audio:AudioRef,res:import("express").Response) {
   res.setHeader("Content-Type",audio.mimeType);
   res.setHeader("X-Content-Type-Options","nosniff");
   if (audio.gridId) {

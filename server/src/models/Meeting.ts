@@ -27,6 +27,12 @@ const audioSchema = new Schema(
 
 const meetingSchema = new Schema(
   {
+    sharingVersion: { type: Number, default: 0 },
+    members: { type: [new Schema({
+      account: {type:Schema.Types.ObjectId, ref:"User", required:true},
+      role: {type:String, enum:["Viewer","Editor"], required:true},
+      audioRevision: {type:Number,default:-1},
+    },{_id:false})], default:[] },
     owner: {
       type: Schema.Types.ObjectId,
       ref: "User",
@@ -143,4 +149,5 @@ recapLanguage: {
   { timestamps: true },
 );
 
+meetingSchema.index({"members.account":1,date:-1});
 export const Meeting = model("Meeting", meetingSchema);

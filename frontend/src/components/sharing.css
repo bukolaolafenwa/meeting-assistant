@@ -1,0 +1,16 @@
+.sharing {margin-top:1.4rem;padding:1.25rem;border:1px solid #e2e8f0;border-radius:1rem;background:white;color:#334155;overflow-wrap:anywhere;box-shadow:0 1px 3px #0f172a0d}
+.sharing summary {color:#3730a3;font-size:1.1rem;font-weight:700;cursor:pointer}
+.sharing h3 {margin:1.2rem 0 .4rem;color:#0f172a;font-size:1rem;font-weight:700}
+.sharing p,.sharing label {font-size:.92rem;line-height:1.55}
+.sharing .grant {display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;padding:1rem 0;border-top:1px solid #e2e8f0;margin-top:.75rem}
+.sharing .grow {flex:1 1 14rem;min-width:0}
+.sharing label {display:grid;min-width:0;gap:.25rem;font-weight:500}
+.sharing :is(button,input[type=email],select,textarea) {background:white;border:1px solid #cbd5e1;border-radius:.55rem;padding:.55rem .75rem;min-width:0;max-width:100%;font-size:.92rem}
+.sharing textarea {display:block;width:100%;margin:.5rem 0}
+.sharing .audio-choice {display:flex;gap:.45rem;align-items:center}
+.sharing button {color:#4338ca;font-weight:600;cursor:pointer}
+.sharing button:hover {background:#eef2ff}
+.sharing button.primary {background:#4338ca;color:white}
+.sharing button.remove {color:#be123c}
+.sharing button:disabled {opacity:.5;cursor:default}
+.sharing .badge {background:#eef2ff;color:#3730a3;font-size:.85rem;font-weight:600;padding:.3rem .65rem;border-radius:1rem}

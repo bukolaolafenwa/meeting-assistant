@@ -30,11 +30,11 @@ function DeadlineHint({row, meetingDate, confirm}:{
   </div>;
 }
 
-export default function ActionTracker({meetingDate,meetingId,minutes,attendees,passages}:{
-  meetingDate:string; passages:Segment[];
+export default function ActionTracker({shared=false,meetingDate,meetingId,minutes,attendees,passages}:{
+  shared?:boolean; meetingDate:string; passages:Segment[];
   meetingId:string; minutes:string; attendees:string;
 }) {
-  const url = API_URL + "/api/meetings/" + meetingId + "/actions";
+  const url = API_URL + (shared?"/api/sharing/":"/api/meetings/") + meetingId + "/actions";
   const [items,setItems] = useState<Item[]>([]);
   const previous = useRef(passages);
   const [from,setFrom] = useState("");
