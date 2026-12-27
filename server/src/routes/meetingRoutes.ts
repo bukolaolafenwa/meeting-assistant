@@ -1,5 +1,5 @@
 import { reserve, schedule, ScheduleConflict } from "../services/schedule";
-import { parseActions } from "../services/actions";
+import { keepAssignments, parseActions } from "../services/actions";
 import { cleanPassages, cleanupFailure } from "../services/cleanup";
 import { rateLimit } from "express-rate-limit";
 import { editFilter, revisionFilter, parseSegments } from "../services/recording";
@@ -800,8 +800,11 @@ meetingRouter.put("/:meetingId/actions", async (req, res) => {
   if (req.body?.version === undefined || !actions || !check) return res.status(400).json({
     message: "Check task names, dates and the 150 item limit."
   });
-  const doc = await Meeting.findOneAndUpdate({ _id, owner: res.locals.user.id, ...check },
-    { $set: { actions }, $inc: { actionVersion: 1 } }, { new: true, runValidators: true })
+  const key={ _id, owner: res.locals.user.id, ...check };
+  const before=await Meeting.findOne(key).select("actions");
+  if(!before) return res.status(409).json({message:"Tasks changed. Refresh before editing."});
+  const doc = await Meeting.findOneAndUpdate(key,
+    { $set: { actions:keepAssignments(actions,before.actions??[]) }, $inc: { actionVersion: 1 } }, { new: true, runValidators: true })
     .select("actionVersion");
   if (!doc) return res.status(409).json({ message: "Tasks changed elsewhere. Copy your edits before reloading." });
   return res.json({ version: doc.actionVersion });

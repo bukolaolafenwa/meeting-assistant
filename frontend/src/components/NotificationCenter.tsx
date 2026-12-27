@@ -4,10 +4,10 @@ import { API_URL } from "../api";
 import { formatDay } from "../deadlines";
 import type { Row } from "../actionDashboard";
 
-const labels = {meeting:"Starting soon",overdue:"Overdue", today:"Due today", tomorrow:"Due tomorrow", upcoming:"Due in 2–7 days"};
+const labels = {assigned:"Assigned to me",meeting:"Starting soon",overdue:"Overdue", today:"Due today", tomorrow:"Due tomorrow", upcoming:"Due in 2–7 days"};
 type Kind = keyof typeof labels;
 type AlertItem = {
-  key:string; meetingId:string; title:string; task:string; owner:string;
+  assignmentId?:string; key:string; meetingId:string; title:string; task:string; owner:string;
   meetingTime?:string; due:string; kind:Kind; firstSeen:string; read:boolean; dismissed:boolean;
 };
 type Inbox = {
@@ -18,9 +18,10 @@ type Change = {action:"readAll"} | {action:"read"|"dismiss"; key:string}
   | {action:"preference";kind:Kind;enabled:boolean};
 const tabs = ["Inbox","History","Preferences"] as const;
 const link = "cursor-pointer text-sm font-semibold text-indigo-700 hover:underline disabled:opacity-50";
-const colors = {meeting:"text-teal-700",overdue:"text-rose-700", today:"text-amber-800", tomorrow:"text-indigo-700", upcoming:"text-slate-700"};
+const colors = {assigned:"text-indigo-700",meeting:"text-teal-700",overdue:"text-rose-700", today:"text-amber-800", tomorrow:"text-indigo-700", upcoming:"text-slate-700"};
 
-export default function NotificationCenter({tasks,onOpenMeeting,schedule}:{
+export default function NotificationCenter({tasks,onOpenMeeting,schedule,onAssigned}:{
+  onAssigned:(id:string)=>void;
   schedule?:Meeting[];
   tasks:Row[]; onOpenMeeting:(id:string)=>void;
 }) {
@@ -122,7 +123,7 @@ export default function NotificationCenter({tasks,onOpenMeeting,schedule}:{
       </div>
       <p className="my-3 text-sm text-slate-600">{tab==="History"
         ? "Up to 100 dismissed or past reminders. Dates and task details reflect the earlier reminder."
-        : "For your account across all meetings. Reminders use confirmed task dates and scheduled meeting times. No messages are sent to assignees."}</p>
+        : "For your account across all meetings. Assignments appear here. Deadline reminders use confirmed dates only. No email is sent."}</p>
       {data && (tab==="Preferences" ? <fieldset disabled={locked}>
         <legend className="font-semibold">Show reminders for</legend>
         <div className="my-3 grid gap-2 sm:grid-cols-2">
@@ -137,14 +138,14 @@ export default function NotificationCenter({tasks,onOpenMeeting,schedule}:{
         {!items?.length && <p className="rounded-lg bg-slate-50 p-4 text-sm">{tab==="Inbox"?"No active reminders.":"No past reminders yet."}</p>}
         {items?.map(item=><article key={item.key} className={`mb-2 rounded-xl border p-3 text-sm ${item.read?"border-slate-200":"border-indigo-200 bg-indigo-50"}`}>
           <p className={colors[item.kind]+" font-semibold"}>
-            {!item.read && "● Unread · "}{labels[item.kind]} · {formatDay(item.due)}
+            {!item.read && "● Unread · "}{labels[item.kind]} · {item.due?formatDay(item.due):"No confirmed date"}
           </p>
           <h3 className="my-1 break-words font-semibold text-slate-900">{item.task}</h3>
           <p className="break-words text-slate-600">{item.meetingTime || ((item.owner.trim() || "Unassigned")+" · "+item.title)}</p>
           {tab==="History" ? <p className="mt-2 text-xs text-slate-600">
             {item.dismissed?"Dismissed":"Archived"} · First shown {formatDay(item.firstSeen)}
           </p> : <div className="mt-2 flex flex-wrap gap-4">
-            <button type="button" className={link} onClick={()=>onOpenMeeting(item.meetingId)}>Open meeting</button>
+            <button type="button" className={link} onClick={()=>item.assignmentId?onAssigned(item.assignmentId):onOpenMeeting(item.meetingId)}>{item.assignmentId?"View assignment":"Open meeting"}</button>
             {!item.read && <button type="button" className={link} disabled={locked} onClick={()=>void request({action:"read",key:item.key})}>Mark as read</button>}
             <button type="button" className={link} disabled={locked} onClick={()=>void request({action:"dismiss",key:item.key})}>Dismiss</button>
           </div>}
