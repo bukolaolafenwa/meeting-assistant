@@ -8,7 +8,8 @@ import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
 import { suggestions, type Task } from "../actionSuggestions";
 
 type DatedTask = Task & { manualCreatedOn?: string };
-type Item = DatedTask & { id:string; status:string; due:string };
+type Person={id:string;name:string;email:string;via:string};
+type Item = DatedTask & { assignee?:string; linked?:boolean; id:string; status:string; due:string };
 const input = "w-full rounded-lg border border-slate-300 bg-white p-2 text-sm";
 const button = "rounded-lg border border-indigo-200 px-3 py-2 text-sm font-medium text-indigo-700 disabled:opacity-50";
 const normalize = (s:string) => s.trim().toLowerCase();
@@ -36,11 +37,28 @@ export default function ActionTracker({workspace,shared=false,meetingDate,meetin
 }) {
   const url = API_URL + (shared?"/api/sharing/":"/api/meetings/") + meetingId + "/actions" + (workspace?"?workspace="+encodeURIComponent(workspace):"");
   const [items,setItems] = useState<Item[]>([]);
+  const [people,setPeople]=useState<Person[]>([]);
+  const [refresh,setRefresh]=useState(0);
+  const [accountNote,setAccountNote]=useState("");
+  const [peopleError,setPeopleError]=useState("");
+  const [assigning,setAssigning]=useState(false);
+  const directory=API_URL+"/api/assignments/"+meetingId;
+  useEffect(()=>{
+    if(shared)return;
+    const controller=new AbortController();
+    setPeopleError("");
+    fetch(directory,{credentials:"include",cache:"no-store",signal:controller.signal}).then(async r=>{
+      if(!r.ok)throw Error();
+      const data=await r.json();
+      if(!controller.signal.aborted)setPeople(data.people);
+    }).catch(()=>{if(!controller.signal.aborted)setPeopleError("Could not load eligible accounts. Refresh people to try again.")});
+    return ()=>controller.abort();
+  },[directory,refresh,shared]);
   const previous = useRef(passages);
   const [from,setFrom] = useState("");
   const [to,setTo] = useState("");
   const speakers = [...new Set(passages.map(row=>row.speaker?.trim() || "").filter(Boolean))];
-  const owners = [...new Set(items.map(row=>row.owner.trim()).filter(Boolean))];
+  const owners = [...new Set(items.filter(r=>!r.assignee&&!r.linked).map(row=>row.owner.trim()).filter(Boolean))];
   const choices = [...new Set([...speakers,...(attendees || "").split(/[,;\n]/).map(s=>s.trim()).filter(Boolean)])];
   const [saved,setSaved] = useState("[]");
   const [ready,setReady] = useState(false);
@@ -73,6 +91,23 @@ export default function ActionTracker({workspace,shared=false,meetingDate,meetin
     })();
     return ()=>controller.abort();
   },[url]);
+  async function assign(item:Item,assignee:string){
+    if(shared||dirty||lock.current||!ready||assignee===(item.assignee??""))return;
+    const person=people.find(p=>p.id===assignee);
+    if(!confirm(person?"Assign “"+item.task+"” to "+person.name+" ("+person.email+")? This replaces the owner label and allows status updates.":"Unassign this account and clear the owner label?"))return;
+    lock.current=true;setAssigning(true);setSaving(true);setAccountNote("");
+    try{
+      const response=await fetch(directory+"/"+encodeURIComponent(item.id),{method:"PATCH",credentials:"include",
+        headers:{"Content-Type":"application/json"},body:JSON.stringify({operation:"assign",assignee,version:version.current})});
+      const result=await response.json();
+      if(!response.ok||result.version!==version.current+1)throw Error(result.message||"Could not confirm assignment.");
+      version.current=result.version;
+      const next=items.map(r=>r.id===item.id?result.item:r);
+      setItems(next);setSaved(JSON.stringify(next));
+      setAccountNote(person?"Assigned to "+person.name+".":"Account unassigned.");
+    }catch(e){setAccountNote(e instanceof Error?e.message:"Refresh the meeting to check the assignment.")}
+    finally{lock.current=false;setSaving(false);setAssigning(false)}
+  }
   async function save(){
     if (lock.current || !dirty || !valid || !ready) return;
     lock.current=true;
@@ -96,7 +131,7 @@ export default function ActionTracker({workspace,shared=false,meetingDate,meetin
     previous.current = passages;
     const agreed = new Map<string,string>();
     for (const [oldName,newName] of changes) {
-      const count = items.filter(row=>row.owner.trim()===oldName).length;
+      const count = items.filter(row=>!row.assignee&&!row.linked&&row.owner.trim()===oldName).length;
       if (count && window.confirm(
         `Speaker saved as “${newName}”. Also change the owner of all ${count} tracked tasks assigned to “${oldName}”, including hidden or completed tasks? Cancel keeps the existing owners.`
       )) agreed.set(oldName,newName);
@@ -106,7 +141,7 @@ export default function ActionTracker({workspace,shared=false,meetingDate,meetin
 
   function reassign(){
     if (!owners.includes(from) || !speakers.includes(to) || from===to) return;
-    const count = items.filter(row=>row.owner.trim()===from).length;
+    const count = items.filter(row=>!row.assignee&&!row.linked&&row.owner.trim()===from).length;
     if (!window.confirm(`Change all ${count} tracked tasks from “${from}” to “${to}”? This includes hidden and completed tasks.`)) return;
     setItems(updateOwners(items,new Map([[from,to]])));
     setFrom("");
@@ -134,8 +169,15 @@ export default function ActionTracker({workspace,shared=false,meetingDate,meetin
   const proposed=suggestions(minutes).filter(task=>!items.some(row=>normalize(row.task)===normalize(task.task)));
   return <section className="mt-8 border-t border-slate-200 pt-6">
     <h2 className="text-xl font-semibold">Action items</h2>
-    <p className="my-2 text-sm text-slate-600">Tasks stay with this meeting when you process it again. Assignments do not send notifications.</p>
+    <p className="my-2 text-sm text-slate-600">{shared?"Only the meeting owner can link registered accounts.":"Typing a name adds a label only. After tasks save, choose a registered account for in-app assignments. No email is sent."}</p>
     {error && <p role="alert" className="my-2 text-red-700">{error}</p>}
+    {!shared&&<div className="my-3 rounded-lg bg-indigo-50 p-3 text-sm">
+      <p>Choose yourself or a person with meeting or workspace access. Confirm their account first. Losing all meeting access pauses the assignment. Restoring access makes it visible again.</p>
+      <button type="button" className={button+" mt-2 bg-white"} onClick={()=>setRefresh(n=>n+1)}>Refresh people</button>
+      {peopleError&&<p role="alert" className="text-red-700">{peopleError}</p>}
+      <p role="status">{accountNote}</p>
+    </div>}
+    <fieldset disabled={assigning} className="min-w-0">
     {!ready ? (!error && "Loading tasks…") : <>
       <p className="text-sm text-slate-600">
         New manual tasks use the day you add them. Tasks from minutes and older tasks use the meeting date.
@@ -196,7 +238,16 @@ export default function ActionTracker({workspace,shared=false,meetingDate,meetin
       {items.filter(row=>filter==="All" || row.status===filter || (filter==="Overdue" && late(row)) || !row.task.trim()).map(row=>
         <div key={row.id} className="mt-3 grid gap-3 rounded-xl border border-slate-200 p-4 text-sm sm:grid-cols-2">
           <label className="sm:col-span-2">Task<input className={input} value={row.task} maxLength={500} onChange={e=>change(row.id,{task:e.target.value})}/></label>
-          <label>Owner<input className={input} list="action-owners" value={row.owner} maxLength={100} onChange={e=>change(row.id,{owner:e.target.value})}/></label>
+          {!shared&&<label className="sm:col-span-2 min-w-0">Registered account
+            <select className={input+" min-w-0 max-w-full"} disabled={dirty||saving||!ready}
+              value={row.assignee??""} onChange={e=>void assign(row,e.target.value)}>
+              <option value="">{row.assignee?"Unassign account":"Name only · No account linked"}</option>
+              {row.assignee&&!people.some(p=>p.id===row.assignee)&&<option value={row.assignee}>{row.owner} · Access unavailable or refreshing</option>}
+              {people.map(p=><option key={p.id} value={p.id}>{p.name} · {p.email} · {p.via}</option>)}
+            </select>
+            {dirty&&<span className="text-slate-600">Available once all tasks are saved.</span>}
+          </label>}
+          <label>Owner{(row.assignee||row.linked)&&" · Linked"}<input readOnly={!!row.assignee||!!row.linked} className={input} list="action-owners" value={row.owner} maxLength={100} onChange={e=>change(row.id,{owner:e.target.value})}/></label>
           <label>Deadline as stated<input className={input} placeholder="Tomorrow, next Monday, in two weeks…" value={row.deadline} maxLength={100} onChange={e=>change(row.id,{deadline:e.target.value})}/>
             <span className="mt-1 block text-xs text-slate-600">
               Relative to {row.manualCreatedOn ? "task creation" : "meeting date"} · {formatDay(row.manualCreatedOn ?? meetingDate) || "unavailable"}
@@ -212,5 +263,6 @@ export default function ActionTracker({workspace,shared=false,meetingDate,meetin
           }}>Remove task</button>
         </div>)}
     </>}
+    </fieldset>
   </section>;
 }

@@ -1,3 +1,4 @@
+import { assignedTasks } from "../services/assignments";
 import { meetingAlert } from "../services/schedule";
 import { Router } from "express";
 import { model, Schema } from "mongoose";
@@ -27,10 +28,13 @@ notificationRouter.post("/", async (req,res) => {
       return res.status(409).json({message:"Notifications changed. Refresh and try again."});
     const meetings = await Meeting.find({owner,"actions.0":{$exists:true}})
       .select("title actions.id actions.task actions.owner actions.due actions.status").lean();
-    const tasks = meetings.flatMap(m=>m.actions.map(a=>({
+    const owned = meetings.flatMap(m=>m.actions.map(a=>({
       meetingId:String(m._id),title:m.title,id:a.id ?? "",task:a.task ?? "",
       owner:a.owner ?? "",due:a.due ?? "",status:a.status ?? "",
     })));
+    const assigned=await assignedTasks(owner);
+    const self=new Set(assigned.filter(t=>t.own).map(t=>t.meetingId+"/"+t.id));
+    const tasks=[...owned.filter(t=>!self.has(t.meetingId+"/"+t.id)),...assigned];
     const now=Date.now();
     const scheduled=await Meeting.find({owner,remindMinutes:{$gt:0},date:{
       $gte:localDate("Africa/Lagos",new Date(now)), $lte:localDate("Africa/Lagos",new Date(now+86400000)),

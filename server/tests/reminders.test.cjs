@@ -113,3 +113,18 @@ test("account isolation, concurrent sync, stale changes, preferences and complet
   assert.equal(archived.history.length,1);
   assert.equal((await post(sync,{other:"1"})).history.length,0);
 });
+
+test("account assignment without dates, stage changes and removal clear private history",()=>{
+  const assigned={...task,due:"",assignmentId:"link"}
+  const first=next(emptyState(),[assigned])
+  assert.equal(first.current[0].kind,"assigned")
+  assert.deepEqual(next(first,[assigned]),first)
+  const later=next(first,[{...assigned,due:today}])
+  assert.equal(later.current[0].kind,"today")
+  assert.equal(later.history.length,1)
+  const finished=next(later,[{...assigned,status:"Done"}])
+  assert.equal(finished.current.length,0)
+  assert.equal(finished.history.length,2)
+  assert.deepEqual(next(finished,[]).history,[])
+  assert.deepEqual(next(first,[]).current,[])
+})
