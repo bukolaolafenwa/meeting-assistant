@@ -1,3 +1,4 @@
+import {ShareMeeting} from "../components/Sharing";
 import type {Passage} from "../globalSearch";
 import MeetingQuestions from "../components/MeetingQuestions";
 import { downloadCalendar,slot } from "../calendar";
@@ -173,6 +174,7 @@ function MeetingDetails({
             </button>
           </section>
 
+          <ShareMeeting id={meeting.id}/>
           <MeetingQuestions meetings={[meeting]}/>
           <MeetingAudio passage={passage} key={meeting.id} meeting={meeting} />
         </>
