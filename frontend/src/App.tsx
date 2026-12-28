@@ -1,3 +1,4 @@
+import {reminderLink} from "./reminderLink";
 import {initialSearch,type Passage} from "./globalSearch";
 import { useEffect, useState } from "react";
 import Dashboard from "./pages/Dashboard";
@@ -24,6 +25,7 @@ function isMeeting(value: unknown): value is Meeting {
 }
 
 function App() {
+  const [destination]=useState(()=>reminderLink(window.location.search));
   const [search,setSearch]=useState(initialSearch);
   const [passage,setPassage]=useState<Passage>();
   const [meetings, setMeetings] = useState<Meeting[]>([]);
@@ -35,6 +37,7 @@ function App() {
     string | null
   >(() => {
     try {
+      if(destination)return destination.startsWith("meeting-")?destination.slice(8):null;
       return sessionStorage.getItem(SELECTED_MEETING_KEY);
     } catch {
       return null;
@@ -189,6 +192,13 @@ function App() {
     setLoadAttempt((previous) => previous + 1);
   }
 
+  useEffect(()=>{
+    if(!destination||isLoading||loadError)return;
+    const url=new URL(window.location.href);
+    url.searchParams.delete("update");
+    window.history.replaceState(window.history.state,"",url);
+  },[destination,isLoading,loadError]);
+
   const selectedMeeting = meetings.find(
     (meeting) => meeting.id === selectedMeetingId,
   );
@@ -196,6 +206,8 @@ function App() {
   return (
     <main className="min-h-screen bg-slate-100 px-6 py-10">
       <div className="mx-auto max-w-5xl">
+        {!isLoading&&!loadError&&destination.startsWith("meeting-")&&!meetings.some(m=>m.id===destination.slice(8))&&
+          <p role="alert">Meeting unavailable. Check that you signed in with the account that received the reminder.</p>}
         {isLoading ? (
           <p role="status" className="text-slate-600">
             Loading your meetings...
