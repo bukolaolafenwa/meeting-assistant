@@ -169,7 +169,7 @@ export default function ActionTracker({workspace,shared=false,meetingDate,meetin
   const proposed=suggestions(minutes).filter(task=>!items.some(row=>normalize(row.task)===normalize(task.task)));
   return <section className="mt-8 border-t border-slate-200 pt-6">
     <h2 className="text-xl font-semibold">Action items</h2>
-    <p className="my-2 text-sm text-slate-600">{shared?"Only the meeting owner can link registered accounts.":"Typing a name adds a label only. After tasks save, choose a registered account for in-app assignments. No email is sent."}</p>
+    <p className="my-2 text-sm text-slate-600">{shared?"Only the meeting owner can link registered accounts.":"Typing a name adds a label only. After tasks save, choose a registered account to assign a task. Recipients can enable email reminders in Preferences."}</p>
     {error && <p role="alert" className="my-2 text-red-700">{error}</p>}
     {!shared&&<div className="my-3 rounded-lg bg-indigo-50 p-3 text-sm">
       <p>Choose yourself or a person with meeting or workspace access. Confirm their account first. Losing all meeting access pauses the assignment. Restoring access makes it visible again.</p>

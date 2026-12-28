@@ -1,3 +1,5 @@
+import {reminderLink} from "../reminderLink";
+import EmailPreferences from "./EmailPreferences";
 import type { Meeting } from "../types/meeting";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API_URL } from "../api";
@@ -26,8 +28,11 @@ export default function NotificationCenter({tasks,onOpenMeeting,schedule,onAssig
   tasks:Row[]; onOpenMeeting:(id:string)=>void;
 }) {
   const [data,setData] = useState<Inbox>();
-  const [open,setOpen] = useState(false);
-  const [tab,setTab] = useState<typeof tabs[number]>("Inbox");
+  const [preferencesLink]=useState(()=>reminderLink(window.location.search)==="preferences");
+  const panel=useRef<HTMLElement>(null);
+  useEffect(()=>{if(preferencesLink)panel.current?.scrollIntoView({block:"start"})},[preferencesLink]);
+  const [open,setOpen] = useState(preferencesLink);
+  const [tab,setTab] = useState<typeof tabs[number]>(preferencesLink?"Preferences":"Inbox");
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
   const [pending,setPending] = useState<{kind:Kind;enabled:boolean}>();
@@ -96,7 +101,7 @@ export default function NotificationCenter({tasks,onOpenMeeting,schedule,onAssig
 
   const items = tab==="Inbox" ? data?.active : data?.history;
   const locked = busy || !!error;
-  return <section aria-label="Task notifications" className="mt-6 rounded-2xl border border-indigo-100 bg-white shadow-sm">
+  return <section ref={panel} aria-label="Task notifications" className="mt-6 rounded-2xl border border-indigo-100 bg-white shadow-sm">
     <div className="flex flex-wrap items-center justify-between gap-2 p-4">
       <button type="button" aria-expanded={open} aria-controls="reminder-panel"
         className="flex cursor-pointer items-center gap-2 font-semibold text-slate-900"
@@ -123,7 +128,8 @@ export default function NotificationCenter({tasks,onOpenMeeting,schedule,onAssig
       </div>
       <p className="my-3 text-sm text-slate-600">{tab==="History"
         ? "Up to 100 dismissed or past reminders. Dates and task details reflect the earlier reminder."
-        : "For your account across all meetings. Assignments appear here. Deadline reminders use confirmed dates only. No email is sent."}</p>
+        : "For your account across all meetings. Assignments appear here. Deadline reminders use confirmed dates only. Manage optional email alerts in Preferences."}</p>
+      {open && tab==="Preferences" && <EmailPreferences/>}
       {data && (tab==="Preferences" ? <fieldset disabled={locked}>
         <legend className="font-semibold">Show reminders for</legend>
         <div className="my-3 grid gap-2 sm:grid-cols-2">

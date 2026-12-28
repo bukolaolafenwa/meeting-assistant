@@ -1,3 +1,5 @@
+import { emailRouter } from "./routes/emailRoutes";
+import { startAlerts } from "./services/emailAlerts";
 import { assignmentRouter } from "./routes/assignmentRoutes";
 import { workspaceRouter } from "./routes/workspaceRoutes";
 import { sharingRouter } from "./routes/sharingRoutes";
@@ -69,6 +71,7 @@ app.use((req, res, next) => {
 
 app.use("/api/auth", authRouter);
 app.use("/api/speech", speechRouter);
+app.use("/api/email-alerts", emailRouter);
 app.use("/api/notifications", notificationRouter);
 app.use("/api/search", searchRouter);
 app.use("/api/analytics", analyticsRouter);
@@ -577,6 +580,7 @@ async function startServer(): Promise<void> {
     await connectDatabase();
     await User.init();
     await Session.init();
+    startAlerts();
 
     app.listen(port, () => {
       console.log(`Server running at http://localhost:${port}`);

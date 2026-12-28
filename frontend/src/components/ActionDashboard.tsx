@@ -1,3 +1,4 @@
+import {reminderLink} from "../reminderLink";
 import type { Meeting } from "../types/meeting";
 import AssignedTasks from "./AssignedTasks";
 import NotificationCenter from "./NotificationCenter";
@@ -12,7 +13,10 @@ const pageSize = 5;
 const base = API_URL + "/api/meetings";
 
 export default function ActionDashboard({onOpenMeeting,schedule}: {schedule?:Meeting[]; onOpenMeeting: (id: string) => void}) {
-  const [target,setTarget]=useState<{id:string}>();
+  const [target,setTarget]=useState<{id:string}|undefined>(()=>{
+    const value=reminderLink(window.location.search);
+    return value==="tasks"?{id:""}:value.startsWith("task-")?{id:value.slice(5)}:undefined;
+  });
   const [rows, setRows] = useState<Row[]>([]);
   const [today, setToday] = useState(localDay);
   const [view, setView] = useState<View>("All");
