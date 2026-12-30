@@ -2,6 +2,9 @@ import { Schema, model } from "mongoose";
 
 const userSchema = new Schema(
   {
+    privacyRevision: {type:Number,default:0},
+    blockDirectShares: {type:Boolean,default:false},
+    blockWorkspaceAdds: {type:Boolean,default:false},
     factorSecret: {type:String,select:false},
     factorStep: {type:Number,select:false},
     factorTries: {type:Number,select:false},

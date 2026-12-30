@@ -24,8 +24,9 @@ async function api<T>(path:string,body?:object,signal?:AbortSignal):Promise<T>{
 }
 const message=(e:unknown)=>e instanceof Error?e.message:"Please try again."
 
-function Permissions({person,recorded,save}:{person?:Member;recorded:boolean;save:(change:object)=>Promise<boolean>}){
+function Permissions({person,recorded,save}:{person?:Member;recorded:boolean;save:(change:object,onAddError?:(problem:string)=>void)=>Promise<boolean>}){
   const addressCheck=useValidation()
+  const [addError,setAddError]=useState("")
   const [email,setEmail]=useState("")
   const [role,setRole]=useState<Role>(person?.role??"Viewer")
   const [audio,setAudio]=useState(person?.audio??false)
@@ -35,13 +36,15 @@ function Permissions({person,recorded,save}:{person?:Member;recorded:boolean;sav
     if(!person&&!addressCheck.check(event.currentTarget))return
     const address=person?.email||email.trim()
     if(!confirm("Give "+address+" "+role+" access"+(audio?" including the current recording":" without audio")+"?")) return
-    const ok=await save(person?{operation:"update",account:person.id,role,audio}:{operation:"add",email:address,role,audio})
+    setAddError("")
+    const ok=await save(person?{operation:"update",account:person.id,role,audio}:{operation:"add",email:address,role,audio},person?undefined:setAddError)
     if(ok){addressCheck.reset();setEmail("");setRole("Viewer");setAudio(false)}
   }}>
     {person?<div className="grow"><b>{person.name}</b><p>{person.email}</p></div>:
       <div className="grow"><TextField name="email" label="Registered email" type="email" autoComplete="off"
               required maxLength={254} value={email} className="mt-1 w-full" placeholder="name@example.com"
-              error={addressCheck.feedback.email} onChange={e=>setEmail(e.target.value)}/></div>}
+              error={addressCheck.feedback.email||addError}
+              onChange={e=>{setAddError("");setEmail(e.target.value)}}/></div>}
     <label>Role<select aria-label={"Role for "+label} value={role} onChange={e=>setRole(e.target.value as Role)}>
       <option>Viewer</option><option>Editor</option>
     </select></label>
@@ -59,17 +62,18 @@ export function ShareMeeting({id}:{id:string}){
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState("")
   const [notice,setNotice]=useState("")
-  async function refresh(change?:object){
+  async function refresh(change?:object,onAddError?:(problem:string)=>void){
     if(busy) return false
     setBusy(true);setError("");setNotice("")
     try{
       if(change&&data){
         await api("/"+id+"/access",{...change,version:data.version,revision:data.revision})
+        onAddError=undefined // A following refresh failure belongs to the panel.
         setNotice("Access updated.")
       }
       setData(await api<Access>("/"+id+"/access"))
       return true
-    }catch(e){setError(message(e));return false}
+    }catch(e){(onAddError??setError)(message(e));return false}
     finally{setBusy(false)}
   }
   return <details className="sharing" onToggle={e=>{if(e.currentTarget.open)void refresh()}}>
@@ -80,7 +84,7 @@ export function ShareMeeting({id}:{id:string}){
     <button type="button" className="mt-3" disabled={busy} onClick={()=>refresh()}>Refresh access</button>
     <p role="status" className="text-emerald-800">{busy?"Updating…":notice}</p>
     {error&&<p role="alert" className="text-red-700">{error}</p>}
-    {data&&<fieldset disabled={busy} key={data.version+"-"+data.revision} className="min-w-0">
+    {data&&<fieldset disabled={busy} key={id+"-"+data.version+"-"+data.revision} className="min-w-0">
       {!!data.teams?.length&&<p className="mt-3 rounded-lg bg-indigo-50 p-3">Shared through {data.teams.join(", ")}. Manage workspace access separately under Team workspaces.</p>}
       <h3>{data.members.length?"Direct access ("+data.members.length+")":data.teams?.length?"No direct shares":"Private · Only you"}</h3>
       {data.recorded&&<p>Current audio · Version {data.revision}</p>}

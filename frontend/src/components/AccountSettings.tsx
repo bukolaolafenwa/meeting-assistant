@@ -1,3 +1,4 @@
+import AccountPrivacy from "./AccountPrivacy"
 import AccountSecurity from "./AccountSecurity"
 import {useValidation,TextField,PasswordGuide,useTimer} from "./Validation"
 import {clock} from "../validation"
@@ -184,6 +185,7 @@ export function AccountMenu({name,email,rename,signOut}:{name:string;email:strin
             <EmailPreferences/>
           </div>
           <AccountSecurity email={email} signOut={signOut}/>
+          <AccountPrivacy email={email}/>
           <form {...change.events} className={panel} onSubmit={e=>{
             e.preventDefault()
             const form=e.currentTarget

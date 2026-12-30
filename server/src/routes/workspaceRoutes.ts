@@ -94,8 +94,8 @@ workspaceRouter.put("/:id",limit,async(req,res)=>{
       if(members.length>=50) return res.status(400).json({message:"This workspace has reached 50 collaborators."});
       if(!validEmail(email))
         return res.status(400).json({message:"Enter a registered email address."});
-      const user=await User.findOne({email:email.trim().toLowerCase()}).select("_id").lean();
-      if(!user||String(user._id)===actor) return res.status(400).json({message:"Use another registered account’s email address."});
+      const user=await User.findOne({email:email.trim().toLowerCase(),blockWorkspaceAdds:{$ne:true}}).select("_id").lean();
+      if(!user||String(user._id)===actor) return res.status(400).json({message:"This account is unavailable for sharing. Check the email or ask about privacy settings."});
       if(members.some(m=>String(m.account)===String(user._id))) return res.status(409).json({message:"Already a member."});
       members.push({account:user._id,role});
       fields.members=members;

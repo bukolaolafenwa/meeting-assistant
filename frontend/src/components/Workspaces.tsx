@@ -31,6 +31,7 @@ export default function Workspaces({meetings,selected,select,open}:Props){
   const [notice,setNotice]=useState("")
   const [name,setName]=useState("")
   const addressCheck=useValidation()
+  const [addError,setAddError]=useState("")
   const [email,setEmail]=useState("")
   const [role,setRole]=useState<Role>("Viewer")
   const [link,setLink]=useState("")
@@ -58,9 +59,10 @@ export default function Workspaces({meetings,selected,select,open}:Props){
     return ()=>controller.abort()
   },[expanded,selected,attempt,select])
 
-  function reset(){addressCheck.reset();setEmail("");setRole("Viewer");setLink("")}
+  function reset(){addressCheck.reset();setAddError("");setEmail("");setRole("Viewer");setLink("")}
   async function change(operation:string,values:object,confirmation:string,success:string){
     if(busy||(confirmation&&!confirm(confirmation)))return
+    if(operation==="add")setAddError("")
     setBusy(true);setError("");setNotice("")
     try{
       if(operation==="create"){
@@ -72,7 +74,11 @@ export default function Workspaces({meetings,selected,select,open}:Props){
         if(operation==="delete"||operation==="leave")select("")
       }
       reset();setNotice(success);refresh()
-    }catch(e){setError(message(e));setBusy(false)}
+    }catch(e){
+      if(operation==="add")setAddError(message(e))
+      else setError(message(e))
+      setBusy(false)
+    }
   }
   const admin=team?.role==="Owner"
   const available=meetings.filter(m=>!team?.meetings.some(row=>row.id===m.id))
@@ -131,7 +137,8 @@ export default function Workspaces({meetings,selected,select,open}:Props){
           }}>
             <div className="grow"><TextField name="email" label="Registered email" type="email" autoComplete="off"
               required maxLength={254} value={email} className="mt-1 w-full" placeholder="name@example.com"
-              error={addressCheck.feedback.email} onChange={e=>setEmail(e.target.value)}/></div>
+              error={addressCheck.feedback.email||addError}
+              onChange={e=>{setAddError("");setEmail(e.target.value)}}/></div>
             <label>New member role<select value={role} onChange={e=>setRole(e.target.value as Role)}>
               <option>Viewer</option><option>Editor</option></select></label>
             <button className="primary" disabled={!email.trim()}>Add member</button>

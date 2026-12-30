@@ -306,3 +306,21 @@ test("editors cannot forge, transfer or erase an account link on a retained task
   assert.equal(doc.actions[0].owner,"Viewer")
   assert.equal(doc.actions[1].assignee,undefined)
 })
+
+test("privacy settings block new additions independently and keep existing access",async t=>{
+  const {request}=await fixture(t)
+  const created=await request(other,"/teams",{name:"Privacy check"})
+  const change=(version,operation,fields)=>request(other,"/teams/"+created.data.id,{version,operation,...fields})
+  const person=users[1]
+  t.after(()=>{delete person.blockDirectShares;delete person.blockWorkspaceAdds})
+  person.blockDirectShares=true
+  assert.equal((await request(owner,access,add("Viewer",0))).code,400)
+  assert.equal((await change(0,"add",{email:person.email,role:"Viewer"})).code,200)
+  person.blockDirectShares=false
+  person.blockWorkspaceAdds=true
+  assert.equal((await request(owner,access,add("Viewer",0))).code,200)
+  person.blockDirectShares=true
+  assert.equal((await request(viewer,path)).code,200)
+  assert.equal((await change(1,"remove",{account:viewer})).code,200)
+  assert.equal((await change(2,"add",{email:person.email,role:"Viewer"})).code,400)
+})
