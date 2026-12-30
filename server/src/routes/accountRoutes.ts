@@ -1,3 +1,5 @@
+import {securityRouter} from "./securityRoutes"
+import {record} from "../services/securityActivity"
 import {validEmail} from "../services/emailAddress"
 import {activity,deviceName,securityEmail,validity} from "../services/securityEmail"
 import {Router,type Response} from "express"
@@ -55,8 +57,9 @@ accountRouter.post("/reset",limit(10),async(req,res)=>{
   if(!user||!await Alerts.exists({_id:String(user._id),email:filter.email,verified:true}))return invalid()
   const passwordHash=await argon2.hash(password,{type:argon2.argon2id})
   const saved=await User.updateOne({...filter,_id:user._id,recoveryUntil:{$gt:new Date()}},
-    {$set:{passwordHash},$inc:{sessionVersion:1},$unset:clearRecovery})
+    {$set:{passwordHash},$inc:{sessionVersion:1},$unset:{...clearRecovery,knownBrowsers:1}})
   if(!saved.modifiedCount)return invalid()
+  await record(req,String(user._id),"Password reset")
   notify(filter.email,activity(req))
   return res.json({message:"Password reset. All sessions for this account have ended. Sign in again."})
 })
@@ -66,6 +69,7 @@ function notify(email:string,details:ReturnType<typeof activity>){
   void deliver(email,mail.subject,mail.textContent,undefined,mail.htmlContent).catch(()=>{})
 }
 accountRouter.use(requireAuth)
+accountRouter.use("/security",securityRouter)
 
 export function profile(input:any){
   if(!input||typeof input.shareAvatar!=="boolean"||!Number.isSafeInteger(input.revision)||input.revision<0)return
@@ -99,15 +103,17 @@ accountRouter.patch("/",limit(40),async(req,res)=>{
 accountRouter.delete("/sessions/:id",limit(40),async(req,res)=>{
   const id=String(req.params.id)
   if(!/^[a-f0-9]{24}$/.test(id)||id===res.locals.sessionId)return res.status(400).json({message:"Use Sign out for this browser."})
-  await Session.deleteOne({_id:id,userId:res.locals.user.id,sessionVersion:revision(res.locals.sessionVersion)})
+  const ended=await Session.deleteOne({_id:id,userId:res.locals.user.id,sessionVersion:revision(res.locals.sessionVersion)})
+  if(ended.deletedCount)await record(req,res.locals.user.id,"Remote session ended")
   return res.json({message:"Session ended."})
 })
 function signedOut(res:Response){
   res.clearCookie(SESSION_COOKIE,sessionCookieOptions)
   return res.json({message:"All sessions ended. Sign in again."})
 }
-accountRouter.post("/logout-all",limit(10),async(_,res)=>{
-  await User.updateOne(account(res),{$inc:{sessionVersion:1},$unset:clearRecovery})
+accountRouter.post("/logout-all",limit(10),async(req,res)=>{
+  await User.updateOne(account(res),{$inc:{sessionVersion:1},$unset:{...clearRecovery,knownBrowsers:1}})
+  await record(req,res.locals.user.id,"Signed out everywhere")
   return signedOut(res)
 })
 accountRouter.post("/password",limit(8),async(req,res)=>{
@@ -118,8 +124,9 @@ accountRouter.post("/password",limit(8),async(req,res)=>{
   if(!user||!await argon2.verify(user.passwordHash,current))return res.status(400).json({message:"Check your current password."})
   const passwordHash=await argon2.hash(password,{type:argon2.argon2id})
   const saved=await User.updateOne({...account(res),passwordHash:user.passwordHash},
-    {$set:{passwordHash},$inc:{sessionVersion:1},$unset:clearRecovery})
+    {$set:{passwordHash},$inc:{sessionVersion:1},$unset:{...clearRecovery,knownBrowsers:1}})
   if(!saved.modifiedCount)return res.status(409).json({message:"Account changed. Sign in again."})
-  notify(user.email,activity(req))
+  await record(req,String(user._id),"Password changed")
+  if(await Alerts.exists({_id:String(user._id),email:user.email,verified:true}).catch(()=>null))notify(user.email,activity(req))
   return signedOut(res)
 })

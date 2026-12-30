@@ -2,6 +2,14 @@ import { Schema, model } from "mongoose";
 
 const userSchema = new Schema(
   {
+    factorSecret: {type:String,select:false},
+    factorStep: {type:Number,select:false},
+    factorTries: {type:Number,select:false},
+    factorUntil: {type:Date,select:false},
+    backupHashes: {type:[String],default:undefined,select:false},
+    knownBrowsers: {type:[String],default:undefined,select:false},
+    securityEvents: {type:[new Schema({at:Date,event:String,device:String,network:String},{_id:false})],
+      default:undefined,select:false},
     jobTitle: { type: String, maxlength: 100, default: "" },
     organisation: { type: String, maxlength: 120, default: "" },
     bio: { type: String, maxlength: 400, default: "" },
