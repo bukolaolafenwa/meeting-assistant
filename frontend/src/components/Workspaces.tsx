@@ -1,3 +1,4 @@
+import {TextField,useValidation} from "./Validation"
 import {useEffect,useState} from "react"
 import {API_URL} from "../api"
 import type {Meeting} from "../types/meeting"
@@ -29,6 +30,7 @@ export default function Workspaces({meetings,selected,select,open}:Props){
   const [error,setError]=useState("")
   const [notice,setNotice]=useState("")
   const [name,setName]=useState("")
+  const addressCheck=useValidation()
   const [email,setEmail]=useState("")
   const [role,setRole]=useState<Role>("Viewer")
   const [link,setLink]=useState("")
@@ -56,7 +58,7 @@ export default function Workspaces({meetings,selected,select,open}:Props){
     return ()=>controller.abort()
   },[expanded,selected,attempt,select])
 
-  function reset(){setEmail("");setRole("Viewer");setLink("")}
+  function reset(){addressCheck.reset();setEmail("");setRole("Viewer");setLink("")}
   async function change(operation:string,values:object,confirmation:string,success:string){
     if(busy||(confirmation&&!confirm(confirmation)))return
     setBusy(true);setError("");setNotice("")
@@ -122,12 +124,14 @@ export default function Workspaces({meetings,selected,select,open}:Props){
         <h3>People ({team.people.length})</h3>
         {admin&&<>
           <p>Confirm the account first. Email ownership is unverified. Access starts immediately and no email is sent. Everyone in the workspace can see member names and roles.</p>
-          <form className="grant" onSubmit={e=>{
+          <form {...addressCheck.events} className="grant" onSubmit={e=>{
             e.preventDefault()
+            if(!addressCheck.check(e.currentTarget))return
             void change("add",{email,role},"Add "+email.trim()+" as "+role+" to "+team.name+"? This includes all "+team.meetings.length+" linked meetings and future links.","Member added.")
           }}>
-            <label className="grow">Registered email<input type="email" maxLength={254} required value={email}
-              placeholder="name@example.com" onChange={e=>setEmail(e.target.value)}/></label>
+            <div className="grow"><TextField name="email" label="Registered email" type="email" autoComplete="off"
+              required maxLength={254} value={email} className="mt-1 w-full" placeholder="name@example.com"
+              error={addressCheck.feedback.email} onChange={e=>setEmail(e.target.value)}/></div>
             <label>New member role<select value={role} onChange={e=>setRole(e.target.value as Role)}>
               <option>Viewer</option><option>Editor</option></select></label>
             <button className="primary" disabled={!email.trim()}>Add member</button>

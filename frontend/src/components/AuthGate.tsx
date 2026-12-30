@@ -1,3 +1,6 @@
+import {useValidation,TextField,PasswordGuide} from "./Validation"
+import PasswordInput from "./PasswordInput"
+import {AccountMenu,Recovery} from "./AccountSettings"
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { UnsavedChangesContext } from "../hooks/useUnsavedChanges";
@@ -12,7 +15,7 @@ type AuthGateProps = {
   children: ReactNode;
 };
 
-const API_URL = "http://localhost:5001";
+import {API_URL} from "../api";
 
 function isUser(value: unknown): value is User {
   if (typeof value !== "object" || value === null) {
@@ -29,11 +32,13 @@ function isUser(value: unknown): value is User {
 }
 
 function AuthGate({ children }: AuthGateProps) {
+  const validation=useValidation()
   const [user, setUser] = useState<User | null>(null);
   const [isChecking, setIsChecking] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [checkFailed, setCheckFailed] = useState(false);
 
+  const [recover,setRecover] = useState(false);
   const [mode, setMode] = useState<"login" | "register">("login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -97,6 +102,7 @@ function AuthGate({ children }: AuthGateProps) {
   function switchMode() {
     if (submittingRef.current) return;
 
+    validation.reset()
     setMode((previous) =>
       previous === "login" ? "register" : "login",
     );
@@ -117,22 +123,8 @@ function AuthGate({ children }: AuthGateProps) {
 
     const cleanEmail = email.trim().toLowerCase();
 
-    if (isRegistering) {
-      if (!name.trim() || name.trim().length > 100) {
-        setError("Enter a name containing between 1 and 100 characters.");
-        return;
-      }
-
-      if (password.length < 15 || password.length > 128) {
-        setError("Password must contain between 15 and 128 characters.");
-        return;
-      }
-
-      if (password !== confirmPassword) {
-        setError("The passwords do not match.");
-        return;
-      }
-    }
+    const form=event.currentTarget
+    if(!validation.check(form))return
 
     submittingRef.current = true;
     setIsSubmitting(true);
@@ -164,6 +156,13 @@ function AuthGate({ children }: AuthGateProps) {
       const result = await response.json();
 
       if (!response.ok) {
+        if(isRegistering&&response.status===409){validation.reject(form,"email",result.message);return}
+        if(!isRegistering&&response.status===401){
+          if(result.field==="password")validation.rejectSignIn(form,"login","Incorrect password. Try again.")
+          else if(result.field==="email")validation.rejectSignIn(form,"email","No account found with this email address.")
+          else setError("Incorrect email or password. Please try again.")
+          return
+        }
         throw new Error(
           result.message ||
             (isRegistering
@@ -172,6 +171,7 @@ function AuthGate({ children }: AuthGateProps) {
         );
       }
 
+      validation.reset()
       if (isRegistering) {
         setMode("login");
         setName("");
@@ -271,6 +271,11 @@ function AuthGate({ children }: AuthGateProps) {
           Signed in as <strong>{user.name}</strong>
         </p>
 
+        <AccountMenu key={user.id} name={user.name} email={user.email}
+          rename={name=>setUser({...user,name})} signOut={()=>{
+            setUser(null);setMode("login");setPassword("");setConfirmPassword("");setError("")
+            setStatus("All sessions ended. Sign in again.")
+          }}/>
         <button
           type="button"
           onClick={handleSignOut}
@@ -291,6 +296,10 @@ function AuthGate({ children }: AuthGateProps) {
     </UnsavedChangesContext.Provider>
   );
 }
+
+  if(recover)return <Recovery initial={email} close={notice=>{
+    setRecover(false);setError("");setPassword("");setStatus(notice)
+  }}/>
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-slate-100 p-6">
@@ -330,6 +339,8 @@ function AuthGate({ children }: AuthGateProps) {
         )}
 
         <form
+          {...validation.events}
+          onChange={()=>{if(!isRegistering&&!checkFailed)setError("")}}
           key={mode}
           onSubmit={handleSubmit}
           className="mt-6 space-y-5"
@@ -338,111 +349,24 @@ function AuthGate({ children }: AuthGateProps) {
             disabled={isSubmitting || checkFailed}
             className="space-y-5"
           >
-            {isRegistering && (
-              <div>
-                <label
-                  htmlFor="auth-name"
-                  className="block font-medium text-slate-700"
-                >
-                  Name
-                </label>
-
-                <input
-                  id="auth-name"
-                  name="name"
-                  type="text"
-                  autoComplete="name"
-                  required
-                  maxLength={100}
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  className={inputClasses}
-                />
-              </div>
-            )}
-
-            <div>
-              <label
-                htmlFor="auth-email"
-                className="block font-medium text-slate-700"
-              >
-                Email
-              </label>
-
-              <input
-                id="auth-email"
-                name="email"
-                type="email"
-                autoComplete="username"
-                required
-                maxLength={254}
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                className={inputClasses}
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="auth-password"
-                className="block font-medium text-slate-700"
-              >
-                Password
-              </label>
-
-              <input
-                id="auth-password"
-                name="password"
-                type="password"
-                autoComplete={
-                  isRegistering ? "new-password" : "current-password"
-                }
-                required
-                minLength={isRegistering ? 15 : undefined}
-                maxLength={128}
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                aria-describedby={
-                  isRegistering ? "password-help" : undefined
-                }
-                className={inputClasses}
-              />
-
-              {isRegistering && (
-                <p
-                  id="password-help"
-                  className="mt-2 text-sm text-slate-500"
-                >
-                  Use 15–128 characters. A long, memorable passphrase
-                  works well.
-                </p>
-              )}
-            </div>
-
-            {isRegistering && (
-              <div>
-                <label
-                  htmlFor="auth-confirm-password"
-                  className="block font-medium text-slate-700"
-                >
-                  Confirm password
-                </label>
-
-                <input
-                  id="auth-confirm-password"
-                  name="confirmPassword"
-                  type="password"
-                  autoComplete="new-password"
-                  required
-                  maxLength={128}
-                  value={confirmPassword}
-                  onChange={(event) =>
-                    setConfirmPassword(event.target.value)
-                  }
-                  className={inputClasses}
-                />
-              </div>
-            )}
+            {isRegistering&&<TextField id="auth-name" name="name" label="Name" placeholder="Full name"
+              autoComplete="name" required maxLength={100} value={name} onChange={e=>setName(e.target.value)}
+              error={validation.feedback.name} className={inputClasses}/>}
+            <TextField id="auth-email" name="email" type="email" label="Email" placeholder="name@example.com"
+              autoComplete="username" required maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}
+              error={validation.feedback.email} className={inputClasses}/>
+            <PasswordInput label="Password" labelClassName="block text-sm font-semibold text-slate-700"
+              id="auth-password" name={isRegistering?"password":"login"} autoComplete={isRegistering?"new-password":"current-password"}
+              required minLength={isRegistering?15:undefined} maxLength={128} value={password}
+              onChange={e=>setPassword(e.target.value)} className={inputClasses}
+              error={validation.feedback[isRegistering?"password":"login"]}/>
+            {isRegistering&&<>
+              <PasswordInput label="Confirm password" labelClassName="block text-sm font-semibold text-slate-700"
+                id="auth-confirm-password" name="confirm" autoComplete="new-password" required maxLength={128}
+                value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)}
+                error={validation.feedback.confirm} className={inputClasses}/>
+              <PasswordGuide values={validation.values}/>
+            </>}
 
             <button
               type="submit"
@@ -458,6 +382,8 @@ function AuthGate({ children }: AuthGateProps) {
             </button>
           </fieldset>
         </form>
+        {!isRegistering&&<button type="button" disabled={isSubmitting} onClick={()=>{validation.reset();setRecover(true)}}
+          className="mt-4 text-sm font-semibold text-indigo-700 hover:underline">Forgot password?</button>}
 
         <div className="mt-6 flex flex-wrap items-baseline justify-center gap-x-2 gap-y-1 text-sm">
           <p className="text-slate-600">

@@ -30,16 +30,18 @@ export const requireAuth: RequestHandler = async (req, res, next) => {
     }
 
     const user = await User.findById(session.userId).select(
-      "_id name email",
+      "_id name email +sessionVersion",
     );
 
-    if (!user) {
+    if (!user || (user.sessionVersion ?? 0) !== (session.sessionVersion ?? 0)) {
       await Session.deleteOne({ _id: session._id });
       res.clearCookie(SESSION_COOKIE, sessionCookieOptions);
       res.status(401).json({ message: "Please sign in again." });
       return;
     }
 
+    res.locals.sessionId = String(session._id);
+    res.locals.sessionVersion = user.sessionVersion ?? 0;
     res.locals.user = {
       id: user._id.toString(),
       name: user.name,

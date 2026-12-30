@@ -1,1 +1,6 @@
 @import "tailwindcss";
+.ma-field:has(input[aria-invalid=true]) label,
+.ma-field input[aria-invalid=true]::placeholder { color: #b91c1c; opacity: 1; }
+.ma-field input[aria-invalid=true] { border-color: #dc2626; }
+.ma-field input[aria-invalid=true]:focus { outline: 2px solid #fecaca; box-shadow: none; }
+.ma-field input { scroll-margin-top: 7rem; }
