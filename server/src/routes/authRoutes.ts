@@ -1,3 +1,4 @@
+import {validEmail} from "../services/emailAddress"
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import * as argon2 from "argon2";
@@ -13,7 +14,10 @@ import {
   hashSessionToken,
 } from "../config/session";
 
+import {accountRouter,deviceName} from "./accountRoutes";
+
 export const authRouter = Router();
+authRouter.use("/account",accountRouter);
 
 const registrationLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -49,10 +53,7 @@ authRouter.post("/register", registrationLimiter, async (req, res) => {
     return;
   }
 
-  if (
-    cleanEmail.length > 254 ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)
-  ) {
+  if (!validEmail(cleanEmail)) {
     res.status(400).json({
       message: "Please provide a valid email address.",
     });
@@ -130,7 +131,7 @@ authRouter.post("/login", loginLimiter, async (req, res) => {
   if (
     typeof email !== "string" ||
     typeof password !== "string" ||
-    email.length > 254 ||
+    !validEmail(email) ||
     password.length === 0 ||
     password.length > 128
   ) {
@@ -143,14 +144,18 @@ authRouter.post("/login", loginLimiter, async (req, res) => {
   try {
     const user = await User.findOne({
       email: email.trim().toLowerCase(),
-    }).select("+passwordHash");
+    }).select("+passwordHash +sessionVersion");
 
     const validPassword = user
       ? await argon2.verify(user.passwordHash, password)
       : false;
 
     if (!user || !validPassword) {
+      // Field-specific feedback reveals account membership. Only opt in during development.
+      const showField = process.env.NODE_ENV === "development" &&
+        process.env.LOGIN_FIELD_ERRORS === "true";
       res.status(401).json({
+        ...(showField ? { field: user ? "password" : "email" } : {}),
         message: "Invalid email or password.",
       });
       return;
@@ -172,6 +177,8 @@ authRouter.post("/login", loginLimiter, async (req, res) => {
 
     await Session.create({
       userId: user._id,
+      sessionVersion: user.sessionVersion ?? 0,
+      device: deviceName(req.get("user-agent") ?? ""),
       tokenHash: hashSessionToken(token),
       expiresAt: new Date(Date.now() + SESSION_DURATION),
     });

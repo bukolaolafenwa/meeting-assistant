@@ -1,3 +1,4 @@
+import {TextField,useValidation} from "./Validation"
 import {useContext,useEffect,useState} from "react"
 import {API_URL} from "../api"
 import {UnsavedChangesContext,useUnsavedChanges} from "../hooks/useUnsavedChanges"
@@ -24,20 +25,23 @@ async function api<T>(path:string,body?:object,signal?:AbortSignal):Promise<T>{
 const message=(e:unknown)=>e instanceof Error?e.message:"Please try again."
 
 function Permissions({person,recorded,save}:{person?:Member;recorded:boolean;save:(change:object)=>Promise<boolean>}){
+  const addressCheck=useValidation()
   const [email,setEmail]=useState("")
   const [role,setRole]=useState<Role>(person?.role??"Viewer")
   const [audio,setAudio]=useState(person?.audio??false)
   const label=person?.email||"new collaborator"
-  return <form className="grant" onSubmit={async event=>{
+  return <form {...addressCheck.events} className="grant" onSubmit={async event=>{
     event.preventDefault()
+    if(!person&&!addressCheck.check(event.currentTarget))return
     const address=person?.email||email.trim()
     if(!confirm("Give "+address+" "+role+" access"+(audio?" including the current recording":" without audio")+"?")) return
     const ok=await save(person?{operation:"update",account:person.id,role,audio}:{operation:"add",email:address,role,audio})
-    if(ok){setEmail("");setRole("Viewer");setAudio(false)}
+    if(ok){addressCheck.reset();setEmail("");setRole("Viewer");setAudio(false)}
   }}>
     {person?<div className="grow"><b>{person.name}</b><p>{person.email}</p></div>:
-      <label className="grow">Registered email<input type="email" autoComplete="off" required maxLength={254}
-        value={email} placeholder="name@example.com" onChange={e=>setEmail(e.target.value)}/></label>}
+      <div className="grow"><TextField name="email" label="Registered email" type="email" autoComplete="off"
+              required maxLength={254} value={email} className="mt-1 w-full" placeholder="name@example.com"
+              error={addressCheck.feedback.email} onChange={e=>setEmail(e.target.value)}/></div>}
     <label>Role<select aria-label={"Role for "+label} value={role} onChange={e=>setRole(e.target.value as Role)}>
       <option>Viewer</option><option>Editor</option>
     </select></label>

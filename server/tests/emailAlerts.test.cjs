@@ -85,6 +85,12 @@ test("authenticated verification, opt-in, concurrent workers, privacy and opt-ou
   assert.equal((await call("",option)).status,403)
   assert.equal((await call("code",{email:"other@example.org"})).status,200)
   assert.deepEqual(sent[0].to,[{email}])
+  const timing=await (await call("")).json()
+  assert.equal(timing.pending,true)
+  assert.ok(timing.expiresIn>0&&timing.expiresIn<=600000)
+  assert.ok(timing.resendIn>0&&timing.resendIn<=120000)
+  assert.equal(timing.expiresIn-timing.resendIn,480000)
+  assert.equal(timing.codeHash,undefined)
   assert.equal((await call("code",{})).status,429)
   const code=sent[0].textContent.match(/\d{8}/)[0]
   assert.equal((await call("verify",{code:"00000000"})).status,400)

@@ -1,3 +1,4 @@
+import {validEmail} from "../services/emailAddress"
 import {Workspace} from "../models/Workspace";
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
@@ -59,7 +60,7 @@ sharingRouter.put("/:id/access",rateLimit({windowMs:60000,limit:20,
     const grant={role,audioRevision:audio?revision:-1};
     if(operation==="add"){
       if(members.length>=50) return res.status(400).json({message:"This meeting already has 50 collaborators."});
-      if(typeof email!=="string"||email.length>254||!/^\S+@[^\s@]+\.[^\s@]+$/.test(email.trim()))
+      if(!validEmail(email))
         return res.status(400).json({message:"Enter a registered email address."});
       const user=await User.findOne({email:email.trim().toLowerCase()}).select("_id").lean();
       if(!user||String(user._id)===owner) return res.status(400).json({message:"Use another registered account’s email address."});
