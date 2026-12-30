@@ -1,3 +1,7 @@
+import {record,signedIn} from "../services/securityActivity"
+import {loginLimiter,retryLater} from "../services/signInLimit"
+import type {AugmentedRequest} from "express-rate-limit"
+import {consume,reserveWindow,factorLock} from "../services/twoFactor"
 import {validEmail} from "../services/emailAddress"
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
@@ -115,16 +119,6 @@ authRouter.post("/register", registrationLimiter, async (req, res) => {
   }
 });
 
-const loginLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 10,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    message: "Too many sign-in attempts. Please try again later.",
-  },
-});
-
 authRouter.post("/login", loginLimiter, async (req, res) => {
   const { email, password } = req.body ?? {};
 
@@ -144,13 +138,17 @@ authRouter.post("/login", loginLimiter, async (req, res) => {
   try {
     const user = await User.findOne({
       email: email.trim().toLowerCase(),
-    }).select("+passwordHash +sessionVersion");
+    }).select("+passwordHash +sessionVersion +factorSecret +knownBrowsers");
 
     const validPassword = user
       ? await argon2.verify(user.passwordHash, password)
       : false;
 
     if (!user || !validPassword) {
+      res.locals.passwordFailed = true
+      if(user?._id)await record(req,String(user._id),"Failed sign-in")
+      const {remaining,resetTime} = (req as AugmentedRequest).rateLimit
+      if (!remaining && resetTime) return retryLater(res,"password",resetTime)
       // Field-specific feedback reveals account membership. Only opt in during development.
       const showField = process.env.NODE_ENV === "development" &&
         process.env.LOGIN_FIELD_ERRORS === "true";
@@ -159,6 +157,40 @@ authRouter.post("/login", loginLimiter, async (req, res) => {
         message: "Invalid email or password.",
       });
       return;
+    }
+
+    res.setHeader("Cache-Control", "no-store")
+    let method=""
+    if(user.factorSecret){
+      const code = req.body.code
+      const id = String(user._id)
+      if (code === undefined) {
+        const until = await factorLock(id)
+        if (until) return retryLater(res, "factor", until)
+        return res.status(202).json({requiresFactor:true})
+      }
+      const window = await reserveWindow(id)
+      if (!window) {
+        const until = await factorLock(id)
+        if (until) return retryLater(res, "factor", until)
+        return res.status(409).json({message:"Verification state changed. Please retry."})
+      }
+      let result
+      try {
+        result = typeof code === "string" && code.length <= 64 &&
+          await consume(id,user.sessionVersion??0,user.factorSecret,code.trim())
+      } catch (error) {
+        // Do not charge an internal error to this or a subsequent window.
+        await User.updateOne({_id:id,factorUntil:window,factorTries:{$gt:0}},{$inc:{factorTries:-1}})
+        throw error
+      }
+      if(!result){
+        await record(req,id,"Failed two-factor sign-in")
+        const until = await factorLock(id)
+        if (until) return retryLater(res, "factor", until)
+        return res.status(400).json({message:"Invalid or already used code. Try a fresh code."})
+      }
+      method=result==="app"?" · authenticator":" · recovery code"
     }
 
     // Replace this browser's previous session when signing in again.
@@ -183,6 +215,7 @@ authRouter.post("/login", loginLimiter, async (req, res) => {
       expiresAt: new Date(Date.now() + SESSION_DURATION),
     });
 
+    await signedIn(req,res,String(user._id),user.email,user.knownBrowsers??[],method)
     res.cookie(SESSION_COOKIE, token, {
       ...sessionCookieOptions,
       maxAge: SESSION_DURATION,

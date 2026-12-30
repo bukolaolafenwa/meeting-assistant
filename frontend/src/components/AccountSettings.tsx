@@ -1,3 +1,4 @@
+import AccountSecurity from "./AccountSecurity"
 import {useValidation,TextField,PasswordGuide,useTimer} from "./Validation"
 import {clock} from "../validation"
 import PasswordInput from "./PasswordInput"
@@ -182,6 +183,7 @@ export function AccountMenu({name,email,rename,signOut}:{name:string;email:strin
             <p className="text-sm">Verify your email to enable password recovery. You can keep all reminders off.</p>
             <EmailPreferences/>
           </div>
+          <AccountSecurity email={email} signOut={signOut}/>
           <form {...change.events} className={panel} onSubmit={e=>{
             e.preventDefault()
             const form=e.currentTarget
