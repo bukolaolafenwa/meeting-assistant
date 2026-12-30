@@ -1,3 +1,4 @@
+import {privacyRouter} from "./privacyRoutes"
 import {securityRouter} from "./securityRoutes"
 import {record} from "../services/securityActivity"
 import {validEmail} from "../services/emailAddress"
@@ -69,6 +70,7 @@ function notify(email:string,details:ReturnType<typeof activity>){
   void deliver(email,mail.subject,mail.textContent,undefined,mail.htmlContent).catch(()=>{})
 }
 accountRouter.use(requireAuth)
+accountRouter.use("/privacy",privacyRouter)
 accountRouter.use("/security",securityRouter)
 
 export function profile(input:any){

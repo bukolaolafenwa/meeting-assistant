@@ -94,7 +94,7 @@ async function fixture(t) {
     for (const k in u.$pull) owner[k] = owner[k].filter((v) => v !== u.$pull[k])
     for (const k in u.$push)
       owner[k] = [...(owner[k] || []), ...u.$push[k].$each].slice(u.$push[k].$slice)
-    return { modifiedCount: 1 }
+    return { modifiedCount: 1, matchedCount: 1 }
   })
   t.mock.method(User.collection, "findOneAndUpdate", async (filter, update) => {
     const result = await User.collection.updateOne(filter, update)
@@ -105,9 +105,9 @@ async function fixture(t) {
   const server = app.listen(0, "127.0.0.1")
   await once(server, "listening")
   t.after(() => server.close())
-  async function call(path, body, cookie = SESSION_COOKIE + "=" + token) {
+  async function call(path, body, cookie = SESSION_COOKIE + "=" + token, method = body ? "POST" : "GET") {
     const r = await fetch("http://127.0.0.1:" + server.address().port + path, {
-      method: body ? "POST" : "GET",
+      method,
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify(body),
     })
@@ -230,4 +230,91 @@ test("password successes, prompts and code failures do not spend password attemp
   assert.equal(again.status,429)
   assert.equal(again.stage,"password")
   assert.ok(again.retryAfter <= blocked.retryAfter)
+})
+
+async function privacyFixture(t) {
+  const f = await fixture(t)
+  const id = String(f.owner._id)
+  t.mock.method(mail.Alerts.collection,"findOne",async filter=>{
+    assert.equal(filter._id,id)
+    return {verified:true,codeHash:"PRIVATE"}
+  })
+  const mid = new Types.ObjectId()
+  const { Meeting } = require("../dist/models/Meeting")
+  const { Workspace } = require("../dist/models/Workspace")
+  const { Usage } = require("../dist/services/aiUsage")
+  const { Conversation } = require("../dist/services/chats")
+  const chats = [
+    { owner:id, ids:[String(mid)], title:"Saved", updated:new Date(0), turns:[], lock:"PRIVATE" },
+    { owner:id, ids:["missing"], title:"PRIVATE", updated:new Date(0), turns:[], until:new Date(Date.now()+120000) },
+    { owner:"other", ids:[String(mid)], title:"PRIVATE", updated:new Date(0), turns:[] },
+  ]
+  for (const [model,rows] of [
+    [Meeting,[{_id:mid,owner:id,title:"Review",audio:{filename:"PRIVATE"},members:["PRIVATE"]}]],
+    [Usage,[{owner:id,feature:"Minutes",raw:"PRIVATE"}]],
+    [Workspace,[{owner:id,name:"Staff",meetings:[mid],members:["PRIVATE"]}]],
+    [Conversation,chats],
+  ]) {
+    const select = filter=>{
+      assert.equal(String(filter.owner),id)
+      return rows.filter(r=>r.owner===id)
+    }
+    t.mock.method(model,"countDocuments",async filter=>select(filter).length)
+    t.mock.method(model,"find",filter=>({
+      select(){return this},lean(){return this},async *cursor(){yield* select(filter)}
+    }))
+  }
+  t.mock.method(Conversation.collection,"deleteMany",async filter=>{
+    const removed=chats.filter(sift(filter))
+    for(const row of removed)chats.splice(chats.indexOf(row),1)
+    return {deletedCount:removed.length}
+  })
+  return {...f,chats}
+}
+
+test("privacy defaults, account guard, authentication and revision checks",async t=>{
+  const {call,owner}=await privacyFixture(t)
+  const path="/account/privacy"
+  assert.equal((await call(path,undefined,"")).status,401)
+  const snap=await call(path)
+  assert.ok(snap.allowTeams&&snap.allowDirect&&snap.chats===2&&snap.meetings===1)
+  const update={accountEmail:email,revision:0,allowDirect:false,allowTeams:true}
+  // PUT uses the same test server and cookie as POST.
+  assert.equal((await call(path,{...update,accountEmail:"other@example.org"},undefined,"PUT")).status,400)
+  assert.equal((await call(path,update,undefined,"PUT")).revision,1)
+  assert.equal(owner.blockDirectShares,true)
+  assert.equal((await call(path,update,undefined,"PUT")).status,409)
+})
+
+test("personal export omits secrets, inaccessible chats and other accounts",async t=>{
+  const {call,owner}=await privacyFixture(t)
+  owner.knownBrowsers=["PRIVATE"]
+  owner.recoveryHash="PRIVATE"
+  const path="/account/privacy/export"
+  assert.equal((await call(path,{accountEmail:email,password:"wrong"})).status,400)
+  const file=await call(path,{accountEmail:email,password})
+  assert.equal(file.status,200)
+  assert.equal(file.meetings[0].title,"Review")
+  assert.deepEqual(file.chats.map(c=>c.title),["Saved"])
+  assert.equal(file.profile.email,email)
+  assert.doesNotMatch(JSON.stringify(file),/PRIVATE|passwordHash|backupHashes|knownBrowsers|factorSecret/)
+})
+
+test("cleanup requires a fresh factor and preserves locked and unrelated chats",async t=>{
+  const {call,owner,chats}=await privacyFixture(t)
+  const s=setup(email,"context")
+  Object.assign(owner,confirmSetup(s.ticket,"context",String(owner._id),new TOTP({secret:s.secret}).generate()))
+  const path="/account/privacy/clear"
+  const params={accountEmail:email,password,confirm:"CLEAR"}
+  assert.equal((await call(path,{...params,confirm:"no"})).status,400)
+  assert.equal((await call(path,params)).status,400)
+  assert.equal(chats.length,3)
+  assert.equal((await call(path,{...params,code:s.codes[0]})).chats,1)
+  assert.equal(chats.length,2)
+  assert.ok(chats.some(c=>c.owner==="other")&&chats.some(c=>c.until))
+  owner.knownBrowsers=["example"]
+  assert.equal((await call("/account/privacy/forget",{...params,code:s.codes[0]})).status,400)
+  assert.equal((await call("/account/privacy/forget",{...params,code:s.codes[1]})).status,200)
+  assert.equal(owner.knownBrowsers,undefined)
+  assert.equal((await call("/account/privacy")).status,200)
 })

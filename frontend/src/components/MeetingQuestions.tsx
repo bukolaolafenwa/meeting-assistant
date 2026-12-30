@@ -38,6 +38,11 @@ export default function MeetingQuestions({meetings,onOpen}:{
   const full=(chat?.version??0)>=20;
   const active=useRef<AbortController|null>(null);
   useEffect(()=>()=>{active.current?.abort();active.current=null;},[]);
+  useEffect(()=>{
+    const clear=()=>{setHistory(false);setChat(undefined)}
+    window.addEventListener("meeting:chats-cleared",clear)
+    return ()=>window.removeEventListener("meeting:chats-cleared",clear)
+  },[])
   const sorted=[...meetings].sort((a,b)=>b.date.localeCompare(a.date));
   function reset(){
     setTemporary(undefined);setChat(undefined);setQuestion("");setError("");setHistory(false);

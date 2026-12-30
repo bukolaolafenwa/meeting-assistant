@@ -62,8 +62,8 @@ sharingRouter.put("/:id/access",rateLimit({windowMs:60000,limit:20,
       if(members.length>=50) return res.status(400).json({message:"This meeting already has 50 collaborators."});
       if(!validEmail(email))
         return res.status(400).json({message:"Enter a registered email address."});
-      const user=await User.findOne({email:email.trim().toLowerCase()}).select("_id").lean();
-      if(!user||String(user._id)===owner) return res.status(400).json({message:"Use another registered account’s email address."});
+      const user=await User.findOne({email:email.trim().toLowerCase(),blockDirectShares:{$ne:true}}).select("_id").lean();
+      if(!user||String(user._id)===owner) return res.status(400).json({message:"This account is unavailable for sharing. Check the email or ask about privacy settings."});
       if(members.some(m=>String(m.account)===String(user._id)))
         return res.status(409).json({message:"Already shared. Change the existing permission below."});
       members.push({account:user._id,...grant});
