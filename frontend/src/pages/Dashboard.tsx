@@ -1,3 +1,4 @@
+import {InvitationInbox} from "../components/Invitations"
 import Workspaces from "../components/Workspaces";
 import {SharedList, SharedMeeting} from "../components/Sharing";
 import MeetingAnalytics from "../components/MeetingAnalytics";
@@ -78,6 +79,7 @@ function Dashboard({
           + Create meeting
         </button>
       </header>
+      {!showForm && <InvitationInbox/>}
       {!showForm && <Workspaces meetings={meetings} selected={workspace} select={setWorkspace}
         open={(id,owned)=>{if(owned) openMeeting(id);else setSharedId(id);window.scrollTo(0,0)}}/>}
       {!showForm && <SharedList onOpen={id=>{setWorkspace("");setSharedId(id);window.scrollTo(0,0)}}/>}

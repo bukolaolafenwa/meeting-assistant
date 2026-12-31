@@ -27,6 +27,15 @@ const audioSchema = new Schema(
 
 const meetingSchema = new Schema(
   {
+    inviteVersion: {type:Number, default:0, select:false},
+    invitations: {type:[new Schema({
+      key:{type:String,required:true},
+      account:{type:String,required:true},
+      answer:{type:String,enum:["Pending","Accepted","Tentative","Declined"],required:true},
+      slot:{type:String,required:true},
+      attempt:{type:Number,required:true},
+      delivery:{type:String,required:true},
+    },{_id:false})],default:undefined,select:false},
     sharingVersion: { type: Number, default: 0 },
     members: { type: [new Schema({
       account: {type:Schema.Types.ObjectId, ref:"User", required:true},
@@ -151,4 +160,5 @@ recapLanguage: {
 
 meetingSchema.index({"actions.assignee":1},{sparse:true});
 meetingSchema.index({"members.account":1,date:-1});
+meetingSchema.index({"invitations.account":1,date:-1});
 export const Meeting = model("Meeting", meetingSchema);

@@ -17,7 +17,7 @@ emailRouter.get("/",async(_,res)=>{
   const resendIn=active&&row.requested?Math.max(0,row.requested.getTime()+120000-now):0
   res.json({expiresIn,resendIn,available:configured(),email,verified:!!row?.verified,
     pending:expiresIn>0 && (row?.guesses??0)<5,
-    assignments:!!row?.assignments,deadlines:!!row?.deadlines,meetings:!!row?.meetings,
+    assignments:!!row?.assignments,deadlines:!!row?.deadlines,meetings:!!row?.meetings,invitations:!!row?.invitations,
     outcome:row?.outcome,lastAttempt:row?.lastAttempt})
 })
 const limit=rateLimit({windowMs:3600000,limit:15,message:{message:"Too many verification requests. Try again later."}})
@@ -30,7 +30,7 @@ emailRouter.post("/code",limit,async(req,res)=>{
     await Alerts.updateOne({_id:id,$or:[{requested:{$lt:new Date(now-120000)}},{requested:{$exists:false}}],
       $and:[{$or:[{verified:{$ne:true}},{email:{$ne:email}}]}]},
       {$set:{email,verified:false,requested:new Date(now),expires:new Date(now+validity.verify*60000),
-        guesses:0,codeHash:digest(id,code),assignments:false,deadlines:false,meetings:false,seen:[]},
+        guesses:0,codeHash:digest(id,code),assignments:false,deadlines:false,meetings:false,invitations:false,seen:[]},
         $inc:{revision:1},$unset:{lastAttempt:1,outcome:1}},{upsert:true})
   }catch(error){
     if((error as {code?:number}).code===11000)return res.status(429).json({message:"Refresh your settings or wait two minutes before requesting another code."})
@@ -59,9 +59,9 @@ emailRouter.post("/verify",async(req,res)=>{
 emailRouter.patch("/",async(req,res)=>{
   const {id,email}=res.locals.user
   const {category,enabled}=req.body??{}
-  if(!["assignments","deadlines","meetings","all"].includes(category)||typeof enabled!=="boolean"||
+  if(!["assignments","deadlines","meetings","invitations","all"].includes(category)||typeof enabled!=="boolean"||
     (enabled&&(category==="all"||!configured())))return res.status(400).json({message:"Invalid or unavailable email option."})
-  const values=category==="all"?{assignments:false,deadlines:false,meetings:false}:{[category]:enabled}
+  const values=category==="all"?{assignments:false,deadlines:false,meetings:false,invitations:false}:{[category]:enabled}
   const result=await Alerts.updateOne({_id:id,email,verified:true},{$set:values,$inc:{revision:1}})
   if(!result.matchedCount)return res.status(403).json({message:"Verify your email first."})
   res.json({ok:true})

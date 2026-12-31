@@ -4,6 +4,7 @@ import {useCallback,useEffect,useState,useRef} from "react"
 import {API_URL} from "../api"
 
 const categories=[
+  ["invitations","New meeting invitations and resends (sign in to RSVP)"],
   ["assignments","Active tasks assigned to me"],
   ["deadlines","My assigned tasks due tomorrow, due today or overdue"],
   ["meetings","Upcoming meetings I own with reminders enabled"]
@@ -79,11 +80,11 @@ export default function EmailPreferences(){
         </div>:data.pending?<p role="status">Code expired. Request a new code.</p>:problem&&<p role="alert" className="text-red-700">{problem}</p>}
       </>}
       {data.verified&&<>
-        <p>Turning a category on includes current matches. The server checks about once a minute. Each new reminder stage can trigger an email.</p>
+        <p>Invitation emails apply to future sends. Other categories include current matches. The server checks about once a minute. Each new reminder stage can trigger an email.</p>
         {categories.map(([category,label])=><label key={category} className="flex items-center gap-3">
           <input type="checkbox" className="h-4 w-4 accent-indigo-600" checked={data[category]} disabled={!data.available&&!data[category]}
             onChange={e=>void submit("",{category,enabled:e.target.checked},"Email settings saved.")}/>{label}</label>)}
-        <button type="button" className={button} onClick={()=>void submit("",{category:"all",enabled:false},"All email reminders switched off.")}>Turn off all emails</button>
+        <button type="button" className={button} onClick={()=>void submit("",{category:"all",enabled:false},"Reminder and invitation emails switched off.")}>Turn off all emails</button>
         {data.lastAttempt&&<p>Last reminder attempt · {new Date(data.lastAttempt).toLocaleString("en-GB",{timeZone:"Africa/Lagos"})} WAT · {data.outcome}</p>}
       </>}
     </>}

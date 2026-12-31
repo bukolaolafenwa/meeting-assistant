@@ -1,4 +1,4 @@
-function appOrigin(){
+export function appOrigin(){
   const raw=process.env.CLIENT_ORIGIN || "http://localhost:5173"
   try{
     const url=new URL(raw)
