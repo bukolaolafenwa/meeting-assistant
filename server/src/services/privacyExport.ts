@@ -24,14 +24,14 @@ async function* section<T>(name:string,rows:AsyncIterable<T>,format:(row:T)=>unk
   yield "]"
 }
 export async function* privacyExport(owner:string,u:Profile){
-  const mail=await Alerts.findOne({_id:owner,email:u.email}).select("verified assignments deadlines meetings").lean()
+  const mail=await Alerts.findOne({_id:owner,email:u.email}).select("verified assignments deadlines meetings invitations").lean()
   const initial={
     format:"Meeting Assistant personal export v1",exportedAt:new Date(),
     profile:{name:u.name,email:u.email,jobTitle:u.jobTitle,organisation:u.organisation,bio:u.bio,
       pictureRgb96Base64:u.avatar,shareAvatar:!!u.shareAvatar},
     preferences:{allowDirectShares:!u.blockDirectShares,allowWorkspaceAdds:!u.blockWorkspaceAdds,
       verifiedEmail:!!mail?.verified,assignmentEmails:!!mail?.assignments,deadlineEmails:!!mail?.deadlines,
-      meetingEmails:!!mail?.meetings},
+      meetingEmails:!!mail?.meetings,invitationEmails:!!mail?.invitations},
     securityActivity:(u.securityEvents??[]).map(({event,at,device,network})=>({event,at,device,network}))
   }
   yield JSON.stringify(initial).slice(0,-1)

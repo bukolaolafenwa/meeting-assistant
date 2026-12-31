@@ -1,3 +1,4 @@
+import {GuestList} from "../components/Invitations"
 import {ShareMeeting} from "../components/Sharing";
 import type {Passage} from "../globalSearch";
 import MeetingQuestions from "../components/MeetingQuestions";
@@ -174,6 +175,7 @@ function MeetingDetails({
             </button>
           </section>
 
+          <GuestList key={meeting.id+"-"+meeting.scheduleVersion} meeting={meeting}/>
           <ShareMeeting id={meeting.id}/>
           <MeetingQuestions meetings={[meeting]}/>
           <MeetingAudio passage={passage} key={meeting.id} meeting={meeting} />

@@ -1,3 +1,4 @@
+import { invitationRouter } from "./routes/invitationRoutes";
 import { emailRouter } from "./routes/emailRoutes";
 import { startAlerts } from "./services/emailAlerts";
 import { assignmentRouter } from "./routes/assignmentRoutes";
@@ -80,6 +81,7 @@ app.use("/api/questions", questionRouter);
 app.use("/api/assignments",assignmentRouter);
 app.use("/api/workspaces", workspaceRouter);
 app.use("/api/sharing", sharingRouter);
+app.use("/api/invitations", invitationRouter);
 app.use("/api/meetings", meetingRouter);
 app.use("/api/audio", requireAuth);
 app.use("/api/audio", audioRouter);

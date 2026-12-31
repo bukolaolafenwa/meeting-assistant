@@ -65,7 +65,7 @@ export default function AccountPrivacy({email}:{email:string}){
         })
       }}>
         <fieldset className="space-y-3 text-sm" disabled={busy||!!choice}>
-          <label className="block"><input type="checkbox" name="direct" defaultChecked={data.allowDirect}/> Allow people to share meetings directly with me</label>
+          <label className="block"><input type="checkbox" name="direct" defaultChecked={data.allowDirect}/> Allow people to share meetings directly with me and send me meeting invitations</label>
           <label className="block"><input type="checkbox" name="teams" defaultChecked={data.allowTeams}/> Allow people to add me to workspaces</label>
           <p className="text-slate-600">Changes apply to new invitations. Existing access and assignments stay in place.</p>
           <button className={button}>Save privacy settings</button>

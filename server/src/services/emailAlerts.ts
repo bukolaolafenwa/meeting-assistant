@@ -8,6 +8,7 @@ import {meetingAlert} from "./schedule"
 export const Alerts=model("EmailAlerts",new Schema({
   _id:{type:String,required:true}, email:{type:String,required:true},
   verified:{type:Boolean,default:false}, codeHash:String, expires:Date, requested:Date, guesses:Number,
+  invitations:{type:Boolean,default:false},
   assignments:{type:Boolean,default:false}, deadlines:{type:Boolean,default:false}, meetings:{type:Boolean,default:false},
   revision:{type:Number,default:0}, seen:[String], lastAttempt:Date, outcome:String
 },{versionKey:false}))

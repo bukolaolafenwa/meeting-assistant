@@ -57,6 +57,7 @@ async function fixture(t){
   mock(Session.collection,"findOne",async q=>sessions.find(sift(q))??null)
   const app=express()
   app.use(express.json(),require("cookie-parser")())
+  app.use("/invites",require("../dist/routes/invitationRoutes").invitationRouter)
   app.use("/assignments",require("../dist/routes/assignmentRoutes").assignmentRouter)
   app.use("/teams",require("../dist/routes/workspaceRoutes").workspaceRouter)
   app.use(require("../dist/routes/sharingRoutes").sharingRouter)
@@ -323,4 +324,81 @@ test("privacy settings block new additions independently and keep existing acces
   assert.equal((await request(viewer,path)).code,200)
   assert.equal((await change(1,"remove",{account:viewer})).code,200)
   assert.equal((await change(2,"add",{email:person.email,role:"Viewer"})).code,400)
+})
+
+async function inviteFixture(t){
+  const fx=await fixture(t)
+  Object.assign(fx.doc,{date:"2099-01-01",inviteVersion:0,scheduleVersion:0})
+  const mail=require("../dist/services/emailAlerts")
+  const pref={verified:true,invitations:true}
+  const sent=[]
+  t.mock.method(mail.Alerts,"exists",async q=>q.email===users[1].email&&q.verified===pref.verified&&q.invitations===pref.invitations)
+  t.mock.method(mail,"deliver",async(...args)=>{sent.push(args);return true})
+  const update=Meeting.collection.updateOne
+  update.mock.mockImplementation(async(q,u)=>{
+    if(!sift(q)(fx.doc))return {matchedCount:0}
+    const value=u.$set["invitations.$.delivery"]
+    if(value)fx.doc.invitations.find(i=>sift(q.invitations.$elemMatch)(i)).delivery=value
+    else Object.assign(fx.doc,u.$set)
+    for(const [key,n] of Object.entries(u.$inc??{}))fx.doc[key]=(fx.doc[key]??0)+n
+    return {matchedCount:1}
+  })
+  const route="/invites"+path
+  const send=(actor,operation,extra={})=>fx.request(actor,route,{version:fx.doc.inviteVersion,
+    schedule:fx.doc.scheduleVersion,operation,...extra})
+  return {...fx,send,route,sent,pref}
+}
+
+test("owner invitation, private link, recipient-only editable RSVP and withdrawal without access",async t=>{
+  const {request,send,route,sent,doc}=await inviteFixture(t)
+  const email=users[1].email
+  assert.equal((await send(other,"invite",{email})).code,404)
+  assert.equal((await send(owner,"invite",{email})).code,200)
+  assert.equal(sent.length,1)
+  const inbox=await request(viewer,"/invites")
+  const key=inbox.data.rows[0].key
+  assert.ok(sent[0][2].includes("?invite="+key))
+  assert.ok(sent[0][4].includes("?invite="+key))
+  assert.doesNotMatch(inbox.raw,/transcript|secret.webm|@example|Notes|Draft/)
+  assert.equal((await request(other,route)).code,404)
+  assert.equal((await request(viewer,path)).code,404)
+  assert.equal((await send(owner,"invite",{email})).code,400)
+  assert.equal((await send(owner,"resend",{key})).code,429)
+  assert.equal((await send(other,"reply",{key,answer:"Accepted"})).code,404)
+  for(const answer of ["Accepted","Tentative","Declined"]){
+    assert.equal((await send(viewer,"reply",{key,answer})).code,200)
+    const guest=(await request(owner,route)).data.rows[0]
+    assert.equal(guest.answer,answer)
+    assert.equal(guest.delivery,"Submitted to Brevo")
+  }
+  assert.equal((await send(viewer,"reply",{key,answer:"Accepted",version:1})).code,409)
+  assert.equal((await send(owner,"resend",{key})).code,409)
+  assert.equal((await request(viewer,path)).code,404)
+  assert.equal(sent.length,1)
+  assert.equal((await send(owner,"withdraw",{key})).code,200)
+  assert.deepEqual((await request(viewer,"/invites")).data.rows,[])
+  assert.equal(doc.members,undefined)
+})
+
+test("blocked, opted out, unverified, closed and rescheduled invitations",async t=>{
+  const {request,send,sent,pref,doc}=await inviteFixture(t)
+  const email=users[1].email
+  users[1].blockDirectShares=true
+  try{assert.equal((await send(owner,"invite",{email})).code,400)}
+  finally{delete users[1].blockDirectShares}
+  pref.invitations=false
+  assert.equal((await send(owner,"invite",{email})).code,200)
+  const key=doc.invitations[0].key
+  pref.invitations=true
+  pref.verified=false
+  doc.invitations[0].attempt=1
+  assert.equal((await send(owner,"resend",{key})).code,200)
+  assert.equal(sent.length,0)
+  assert.equal((await send(viewer,"reply",{key,answer:"Accepted"})).code,200)
+  doc.date="2099-01-02"
+  doc.scheduleVersion++
+  assert.equal((await request(viewer,"/invites")).data.rows[0].answer,"Pending")
+  assert.equal((await send(viewer,"reply",{key,answer:"Accepted",schedule:0})).code,409)
+  doc.date="2000-01-01"
+  assert.equal((await send(viewer,"reply",{key,answer:"Accepted"})).code,409)
 })
