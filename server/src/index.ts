@@ -1,3 +1,5 @@
+import {googleRouter} from "./routes/googleCalendarRoutes";
+import {startGoogleSync} from "./services/googleCalendar";
 import { invitationRouter } from "./routes/invitationRoutes";
 import { emailRouter } from "./routes/emailRoutes";
 import { startAlerts } from "./services/emailAlerts";
@@ -82,6 +84,7 @@ app.use("/api/assignments",assignmentRouter);
 app.use("/api/workspaces", workspaceRouter);
 app.use("/api/sharing", sharingRouter);
 app.use("/api/invitations", invitationRouter);
+app.use("/api/google-calendar", googleRouter);
 app.use("/api/meetings", meetingRouter);
 app.use("/api/audio", requireAuth);
 app.use("/api/audio", audioRouter);
@@ -583,6 +586,7 @@ async function startServer(): Promise<void> {
     await User.init();
     await Session.init();
     startAlerts();
+    startGoogleSync();
 
     app.listen(port, () => {
       console.log(`Server running at http://localhost:${port}`);
