@@ -12,7 +12,8 @@ chatRouter.get("/",async(req,res)=>{
     res.status(400).json({message:"Invalid history filter."});return;
   }
   const owner=String(res.locals.user.id);
-  const rows=await Conversation.find({owner,...(meeting?{ids:[meeting]}:{})})
+  const hidden=await Meeting.find({owner,trashedAt:{$ne:null}}).select("_id").lean();
+  const rows=await Conversation.find({owner,ids:{$nin:hidden.map(m=>String(m._id))},...(meeting?{$and:[{ids:[meeting]}]}:{})})
     .select("title updated version ids").sort({updated:-1,_id:-1}).skip((Number(page)-1)*15).limit(16).lean();
   res.json({chats:rows.slice(0,15),more:rows.length>15});
 });

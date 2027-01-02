@@ -30,6 +30,7 @@ function App() {
   const [passage,setPassage]=useState<Passage>();
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [trashNotice,setTrashNotice]=useState("");
   const [loadError, setLoadError] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
 
@@ -236,6 +237,13 @@ function App() {
           />
         ) : (
           <Dashboard
+            trashNotice={trashNotice}
+            onTrashChanged={notice=>{
+              setTrashNotice(notice);
+              setSearch(initialSearch);
+              window.scrollTo(0,0);
+              retryLoading();
+            }}
             meetings={meetings}
             onCreateMeeting={handleCreateMeeting}
             search={search} setSearch={setSearch}

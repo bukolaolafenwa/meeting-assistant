@@ -1,3 +1,4 @@
+import {MeetingTrash} from "../components/MeetingTrash"
 import {GoogleCalendar} from "../components/GoogleCalendar"
 import {InvitationInbox} from "../components/Invitations"
 import Workspaces from "../components/Workspaces";
@@ -16,6 +17,8 @@ import MeetingCard from "../components/MeetingCard";
 import type { Meeting, MeetingDraft } from "../types/meeting";
 
 type DashboardProps = {
+  trashNotice:string;
+  onTrashChanged:(notice:string)=>void;
   meetings: Meeting[];
   onCreateMeeting: (
     meeting: MeetingDraft,
@@ -26,6 +29,7 @@ type DashboardProps = {
 };
 
 function Dashboard({
+  trashNotice,onTrashChanged,
   search,setSearch,
   meetings,
   onCreateMeeting,
@@ -80,6 +84,8 @@ function Dashboard({
           + Create meeting
         </button>
       </header>
+      {!showForm && trashNotice && <p role="status" className="mt-4 break-words text-emerald-800">{trashNotice}</p>}
+      {!showForm && <MeetingTrash onChanged={onTrashChanged}/>}
       {!showForm && <GoogleCalendar/>}
       {!showForm && <InvitationInbox/>}
       {!showForm && <Workspaces meetings={meetings} selected={workspace} select={setWorkspace}
@@ -111,6 +117,7 @@ function Dashboard({
             {meetings.map((meeting) => (
               <MeetingCard
                 key={meeting.id}
+                onTrashChanged={showForm?undefined:onTrashChanged}
                 meeting={meeting}
                 onOpenMeeting={openMeeting}
               />

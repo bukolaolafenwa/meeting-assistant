@@ -6,6 +6,7 @@ module.exports=async function fixture(t){
   const auth=require("../dist/middleware/requireAuth");
   const {Conversation}=require("../dist/services/chats");
   const id="a".repeat(24), rows=new Map(), provider=[];
+  const hidden=[];
   const mock=(o,k,f)=>t.mock.method(o,k,f);
   mock(auth,"requireAuth",(req,res,next)=>{
     const user=req.get("authorization");
@@ -13,7 +14,7 @@ module.exports=async function fixture(t){
     res.locals.user={id:user};next();
   });
   mock(Meeting,"find",q=>{
-    const chain={select:()=>chain,sort:()=>chain,lean:async()=>q._id.$in.map(_id=>({
+    const chain={select:()=>chain,sort:()=>chain,lean:async()=>q.trashedAt?hidden:q._id.$in.map(_id=>({
       _id,title:"Test",date:"2026-12-01",transcript:"Generator backup assigned to Bukola."
     }))};
     return chain;
@@ -26,7 +27,7 @@ module.exports=async function fixture(t){
   mock(Conversation,"create",async row=>rows.set(row._id,row));
   mock(Conversation,"find",q=>{
     const chain={select:()=>chain,sort:()=>chain,skip:()=>chain,limit:()=>chain,
-      lean:async()=>[...rows.values()].filter(r=>matches(q,r)).map(({turns,...rest})=>rest)};
+      lean:async()=>[...rows.values()].filter(require("node:module").createRequire(require.resolve("mongoose"))("sift")(q)).map(({turns,...rest})=>rest)};
     return chain;
   });
   mock(Conversation,"findOne",q=>({select:()=>({lean:async()=>matches(q,rows.get(q._id))?rows.get(q._id):null})}));
@@ -63,5 +64,5 @@ module.exports=async function fixture(t){
       headers:{"Content-Type":"application/json",authorization:user},body:JSON.stringify(body)});
     return {code:res.status,...await res.json().catch(()=>({}))};
   };
-  return {id,provider,request};
+  return {id,provider,request,hidden};
 };

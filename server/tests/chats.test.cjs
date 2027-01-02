@@ -92,3 +92,14 @@ test("MongoDB preserves citations and returns only three turns for follow-ups",{
   assert.equal((await Conversation.findById(id)).turns.length,5);
   assert.equal(await acquire("another",["m"],id,5),null);
 });
+
+test("chat list excludes conversations linked to Trash until recovery",async t=>{
+  const {request,id,hidden}=await require("./chatFixture.cjs")(t)
+  await request("",{ids:[id],mode:"local",saveChat:true,question:"generator backup"})
+  const list=async()=> (await request("/chats?meeting="+id)).chats.length
+  assert.equal(await list(),1)
+  hidden.push({_id:id})
+  assert.equal(await list(),0)
+  hidden.pop()
+  assert.equal(await list(),1)
+})
