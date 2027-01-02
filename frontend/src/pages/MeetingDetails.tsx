@@ -1,3 +1,4 @@
+import {AddToGoogle} from "../components/GoogleCalendar"
 import {GuestList} from "../components/Invitations"
 import {ShareMeeting} from "../components/Sharing";
 import type {Passage} from "../globalSearch";
@@ -130,6 +131,7 @@ function MeetingDetails({
           {!!meeting.remindMinutes && <span> · Reminder {meeting.remindMinutes===1440?"1 day":meeting.remindMinutes+" min"} before</span>}
         </p>
         <button type="button" className="mt-2 font-semibold text-indigo-700" onClick={()=>downloadCalendar([meeting])}>Export to calendar (.ics)</button>
+        <AddToGoogle key={meeting.id} id={meeting.id}/>
       </header>
 
       {status && (

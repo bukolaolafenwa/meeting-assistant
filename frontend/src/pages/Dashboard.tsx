@@ -1,3 +1,4 @@
+import {GoogleCalendar} from "../components/GoogleCalendar"
 import {InvitationInbox} from "../components/Invitations"
 import Workspaces from "../components/Workspaces";
 import {SharedList, SharedMeeting} from "../components/Sharing";
@@ -79,6 +80,7 @@ function Dashboard({
           + Create meeting
         </button>
       </header>
+      {!showForm && <GoogleCalendar/>}
       {!showForm && <InvitationInbox/>}
       {!showForm && <Workspaces meetings={meetings} selected={workspace} select={setWorkspace}
         open={(id,owned)=>{if(owned) openMeeting(id);else setSharedId(id);window.scrollTo(0,0)}}/>}
