@@ -27,6 +27,7 @@ const audioSchema = new Schema(
 
 const meetingSchema = new Schema(
   {
+    trashedAt: {type:Date, select:false},
     inviteVersion: {type:Number, default:0, select:false},
     invitations: {type:[new Schema({
       key:{type:String,required:true},
@@ -158,6 +159,12 @@ recapLanguage: {
   { timestamps: true },
 );
 
+// Legacy records have no trashedAt field. A null match covers both cases.
+// Only internal Trash and calendar queries explicitly select another state.
+meetingSchema.pre(["find","findOne","findOneAndUpdate","updateOne","updateMany","countDocuments","distinct"],function(){
+  if(!Object.prototype.hasOwnProperty.call(this.getFilter(),"trashedAt"))this.where({trashedAt:null})
+})
+meetingSchema.index({owner:1,trashedAt:-1})
 meetingSchema.index({"actions.assignee":1},{sparse:true});
 meetingSchema.index({"members.account":1,date:-1});
 meetingSchema.index({"invitations.account":1,date:-1});

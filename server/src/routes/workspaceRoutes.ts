@@ -39,10 +39,12 @@ workspaceRouter.get("/",async(_,res)=>{
   const account=String(res.locals.user.id);
   const teams=await Workspace.find(allowed(account)).select("name owner members meetings").sort({name:1,_id:1}).lean();
   const owners=await User.find({_id:{$in:teams.map(t=>t.owner)}}).select("name").lean();
+  const active=new Set((await Meeting.find({_id:{$in:teams.flatMap(t=>t.meetings)}})
+    .select("_id").lean()).map(m=>String(m._id)));
   const names=new Map(owners.map(u=>[String(u._id),u.name]));
   res.json({teams:teams.map(t=>({id:String(t._id),name:t.name,owner:names.get(String(t.owner))??"Owner",
     role:String(t.owner)===account?"Owner":t.members.find(m=>String(m.account)===account)?.role,
-    people:t.members.length+1,count:t.meetings.length}))});
+    people:t.members.length+1,count:t.meetings.filter(id=>active.has(String(id))).length}))});
 });
 
 workspaceRouter.get("/:id",async(req,res)=>{

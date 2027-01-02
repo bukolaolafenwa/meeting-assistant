@@ -160,3 +160,24 @@ test("Sync now detects revoked consent with an empty calendar",async t=>{
   assert.equal((await req("/sync",{})).status,409)
   assert.equal(accounts[0].reconnect,true)
 })
+
+test("Trash removes manual and accepted events once and restores both with fresh IDs",async t=>{
+  const {req,connect,meetings,calls,accounts}=await fixture(t)
+  await connect()
+  const run=async(body={})=>assert.equal((await req("/sync",body)).status,200)
+  await run({meeting:String(meetings[0]._id)})
+  await run({owned:false,accepted:true})
+  const original=accounts[0].links.map(l=>l.event)
+  assert.equal(original.length,2)
+  for(const m of meetings)m.trashedAt=new Date()
+  await run()
+  await run()
+  assert.equal((await (await req("/")).json()).count,0)
+  for(const m of meetings)m.trashedAt=null
+  await run()
+  await run()
+  assert.deepEqual(calls.filter(c=>c.url.includes("/events")).map(c=>c.method),
+    ["POST","POST","DELETE","DELETE","POST","POST"])
+  assert.equal((await (await req("/")).json()).count,2)
+  assert.ok(accounts[0].links.every(l=>!original.includes(l.event)))
+})

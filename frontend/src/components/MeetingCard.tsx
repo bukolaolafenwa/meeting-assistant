@@ -1,14 +1,16 @@
+import {MoveToTrash} from "./MeetingTrash"
 import { slot } from "../calendar";
 import type { Meeting } from "../types/meeting";
 
 type MeetingCardProps = {
   meeting: Meeting;
+  onTrashChanged?:(notice:string)=>void;
   onOpenMeeting: (id: string) => void;
 };
 
 function MeetingCard({
   meeting,
-  onOpenMeeting,
+  onOpenMeeting,onTrashChanged,
 }: MeetingCardProps) {
   let statusLabel = "Meeting created";
 let statusClasses = "bg-slate-100 text-slate-700";
@@ -82,6 +84,7 @@ try {
       >
         Open meeting
       </button>
+      {onTrashChanged && <MoveToTrash meeting={meeting} onChanged={onTrashChanged}/>}
     </article>
   );
 }

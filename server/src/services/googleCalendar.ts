@@ -36,7 +36,7 @@ export const Consent=model("CalendarConsent",new Schema({
   _id:String,session:String,state:String,verifier:String,expires:{type:Date,expires:0}
 },{versionKey:false}))
 const mapping=new Schema({
-  meeting:{type:String,required:true},event:{type:String,required:true},hash:String,manual:Boolean
+  meeting:{type:String,required:true},event:{type:String,required:true},hash:String,manual:Boolean,paused:Boolean,removing:Boolean
 },{_id:false})
 export const Calendar=model("GoogleCalendar",new Schema({
   _id:{type:String,required:true},subject:String,email:String,calendar:String,credential:String,
@@ -142,6 +142,10 @@ export async function sync(owner:string,manual?:string,verify=false){
     const wanted=new Map(meetings.filter(m=>eligible(m,owner,!!doc.owned,!!doc.accepted,
       String(m._id)===manual||doc.links.some(l=>l.meeting===String(m._id)&&l.manual)))
       .map(m=>[String(m._id),eventBody(m)]))
+    // Keep the link while in Trash so manual sync and past events can resume.
+    const absent=doc.links.filter(l=>!wanted.has(l.meeting)).map(l=>l.meeting)
+    const hidden=new Set(absent.length?(await Meeting.find({_id:{$in:absent},trashedAt:{$ne:null},
+      $or:[{owner},{"invitations.account":owner}]}).select("_id").lean()).map(m=>String(m._id)):[])
     const path="/"+encodeURIComponent(doc.calendar)+"/events"
     let access=""
     async function token():Promise<string>{
@@ -175,18 +179,32 @@ export async function sync(owner:string,manual?:string,verify=false){
     // Bound each pass. Interrupted inserts reuse their reserved Google event ID.
     let pending=false
     for(const row of [...doc.links]){
-      if(wanted.has(row.meeting))continue
+      // Finish an interrupted DELETE before recreating a restored event.
+      if(wanted.has(row.meeting)&&!row.removing)continue
+      if(row.paused){
+        if(!hidden.has(row.meeting)){doc.links.splice(doc.links.indexOf(row),1);await persist()}
+        continue
+      }
       if(Date.now()-start>45000){pending=true;break}
       const bearer=await token()
+      row.removing=true
+      await persist()
       try{await request(bearer,path+"/"+row.event,"DELETE")}
       catch(e){if(!(e instanceof GoogleError&&[404,410].includes(e.status)))throw e}
-      doc.links.splice(doc.links.indexOf(row),1)
+      if(hidden.has(row.meeting)||wanted.has(row.meeting)){
+        row.event=randomBytes(16).toString("hex")
+        row.hash=undefined
+        row.paused=true
+        row.removing=false
+      }else doc.links.splice(doc.links.indexOf(row),1)
       await persist()
     }
     for(const [meeting,body] of wanted){
       if(Date.now()-start>45000){pending=true;break}
       const hash=digest(JSON.stringify(body))
       let row=doc.links.find(l=>l.meeting===meeting)
+      if(row?.removing){pending=true;continue}
+      if(row?.paused){row.paused=false;await persist()}
       if(row?.hash===hash)continue
       if(!row){
         doc.links.push({meeting,event:randomBytes(16).toString("hex")})

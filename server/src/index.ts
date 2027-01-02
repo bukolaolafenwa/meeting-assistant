@@ -1,3 +1,4 @@
+import {trashRouter} from "./routes/trashRoutes";
 import {googleRouter} from "./routes/googleCalendarRoutes";
 import {startGoogleSync} from "./services/googleCalendar";
 import { invitationRouter } from "./routes/invitationRoutes";
@@ -84,6 +85,7 @@ app.use("/api/assignments",assignmentRouter);
 app.use("/api/workspaces", workspaceRouter);
 app.use("/api/sharing", sharingRouter);
 app.use("/api/invitations", invitationRouter);
+app.use("/api/trash", trashRouter);
 app.use("/api/google-calendar", googleRouter);
 app.use("/api/meetings", meetingRouter);
 app.use("/api/audio", requireAuth);

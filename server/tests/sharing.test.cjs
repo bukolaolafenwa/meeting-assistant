@@ -57,6 +57,7 @@ async function fixture(t){
   mock(Session.collection,"findOne",async q=>sessions.find(sift(q))??null)
   const app=express()
   app.use(express.json(),require("cookie-parser")())
+  app.use("/trash",require("../dist/routes/trashRoutes").trashRouter)
   app.use("/invites",require("../dist/routes/invitationRoutes").invitationRouter)
   app.use("/assignments",require("../dist/routes/assignmentRoutes").assignmentRouter)
   app.use("/teams",require("../dist/routes/workspaceRoutes").workspaceRouter)
@@ -401,4 +402,45 @@ test("blocked, opted out, unverified, closed and rescheduled invitations",async 
   assert.equal((await send(viewer,"reply",{key,answer:"Accepted",schedule:0})).code,409)
   doc.date="2000-01-01"
   assert.equal((await send(viewer,"reply",{key,answer:"Accepted"})).code,409)
+})
+
+test("Trash is owner-only, blocks stale edits and restores the original meeting and sharing",async t=>{
+  const {doc,request}=await fixture(t)
+  const trash="/trash"+path
+  assert.equal((await request(owner,access,add("Viewer",0))).code,200)
+  assert.equal((await request(viewer,path)).code,200)
+  assert.equal((await request(viewer,trash,{})).code,404)
+  assert.equal((await request(owner,"/trash/invalid",{})).code,404)
+  assert.equal((await request(owner,trash,{})).code,200)
+  assert.equal((await request(owner,trash,{})).code,404)
+  assert.equal((await request(viewer,path)).code,404)
+  assert.equal((await request(viewer,"/trash")).data.meetings.length,0)
+  const rows=(await request(owner,"/trash")).data.meetings
+  assert.equal(rows[0].id,id)
+  assert.deepEqual(Object.keys(rows[0]).sort(),["date","id","title","trashedAt"])
+  assert.equal((await Meeting.updateOne({_id:id},{$set:{title:"stale"}})).matchedCount,0)
+  assert.equal((await request(other,trash+"/restore",{})).code,404)
+  assert.equal((await request(owner,trash+"/restore",{})).code,200)
+  assert.equal((await request(owner,trash+"/restore",{})).code,404)
+  assert.equal((await request(viewer,path)).code,200)
+  assert.equal(doc.title,"Weekly review")
+  assert.equal(doc.audio.filename,"secret.webm")
+  assert.equal(doc.transcript,"Draft")
+  assert.equal(doc.minutes,"Notes")
+  assert.equal(doc.recapText,"private")
+  assert.equal((await request(owner,"/trash")).data.meetings.length,0)
+})
+
+test("restoration respects scheduling conflicts and keeps the item recoverable",async t=>{
+  const {doc,request}=await fixture(t)
+  Object.assign(doc,{startTime:"09:00",endTime:"10:00"})
+  t.mock.method(User.collection,"updateOne",async()=>({matchedCount:1}))
+  const url="/trash"+path
+  assert.equal((await request(owner,url,{})).code,200)
+  const otherSlot={...doc,_id:uid(),title:"Replacement",trashedAt:null}
+  const find=t.mock.method(Meeting.collection,"findOne",async q=>[doc,otherSlot].find(sift(q))??null)
+  assert.equal((await request(owner,url+"/restore",{})).code,409)
+  assert.ok(doc.trashedAt)
+  find.mock.restore()
+  assert.equal((await request(owner,url+"/restore",{})).code,200)
 })
